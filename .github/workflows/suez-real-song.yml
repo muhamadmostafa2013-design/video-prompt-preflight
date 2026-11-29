@@ -1,0 +1,78 @@
+name: suez-real-song
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'benchmarks/suez/Boote_am_Kanal.mp3'
+      - '.github/workflows/suez-real-song.yml'
+permissions:
+  contents: read
+concurrency:
+  group: suez-song-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  benchmark:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/vpp-acoustic-drift-audit-2026-11-26'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        model: [base, large-v3]
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Require explicit song run and verify exact input
+        id: gate
+        shell: bash
+        run: |
+          if ! git log -1 --format=%s | grep -Fq '[suez-song]'; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No explicit song benchmark requested."
+            exit 0
+          fi
+          echo "f4901f2649ea0ec2211ffce7e5a11a013c0427c19d8b6d549d85a634b81b8364  benchmarks/suez/Boote_am_Kanal.mp3" | sha256sum -c -
+          echo "92aead8528c64a86b180f0dfd358413766e6b84a9893563156f37a551b5e6a41  benchmarks/suez/Suezkanal_lyrics.txt" | sha256sum -c -
+          echo "run=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.run == 'true'
+        with:
+          python-version: '3.11'
+      - name: Install native tools and model stack
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          python -m pip install torch==2.8.0 torchaudio==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e . whisperx==3.7.4 demucs==4.0.1 'transformers>=4.48,<5'
+          python -m pip check
+          python -m pip freeze > song-environment.txt
+      - name: Full song model evaluation
+        if: steps.gate.outputs.run == 'true'
+        env:
+          MODEL: ${{ matrix.model }}
+        shell: bash
+        run: |
+          flags=()
+          if [[ "$MODEL" == 'large-v3' ]]; then flags+=(--benchmark); fi
+          python scripts/cloud_audio_smoke.py "${flags[@]}" --audio benchmarks/suez/Boote_am_Kanal.mp3 --lyrics benchmarks/suez/Suezkanal_lyrics.txt --output song-results --models "${{ runner.temp }}/suez-models"
+      - name: Save diagnostics only
+        if: always() && steps.gate.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: suez-song-${{ matrix.model }}-report
+          path: |
+            song-environment.txt
+            song-results/*.json
+            song-results/*.log
+            song-results/whisperx-*/*.json
+          if-no-files-found: warn
+          retention-days: 7
