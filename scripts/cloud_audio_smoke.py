@@ -1,0 +1,114 @@
+"""Cloud acoustic smoke: real inference on a disclosed synthetic German speech fixture."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from vpp.acoustic_models import LocalGermanCTC
+from vpp.waveform import waveform
+
+REFERENCE = "Ein Nomen und ein Verb. Ich muss eine Entscheidung treffen."
+
+
+def run(command, logfile, *, env=None, timeout=900):
+    with logfile.open("w", encoding="utf-8") as log:
+        subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT,
+                       env=env, timeout=timeout)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--models", required=True)
+    args = parser.parse_args()
+    out = Path(args.output).resolve()
+    models = Path(args.models).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    report = {"fixture_type": "synthetic_german_speech_with_tone_not_singing",
+              "reference": REFERENCE, "publication_approved": False,
+              "human_listening_verified": False, "stages": {}}
+    source = out / "speech-mix.wav"
+    vocals = out / "separated" / "htdemucs" / source.stem / "vocals.wav"
+
+    def stage(name, action):
+        try:
+            data = action()
+            report["stages"][name] = {"status": "completed", "evidence": data}
+            return True
+        except Exception as exc:  # noqa: BLE001 -- persist failed cloud stages
+            report["stages"][name] = {"status": "failed", "error_type": type(exc).__name__,
+                                      "error": str(exc)}
+            return False
+        finally:
+            (out / "cloud-summary.json").write_text(json.dumps(report, ensure_ascii=False,
+                indent=2, allow_nan=False), encoding="utf-8")
+
+    def fixture():
+        run(["espeak-ng", "-v", "de", "-s", "140", "-w", str(out / "speech.wav"), REFERENCE],
+            out / "speech.log")
+        run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(out / "speech.wav"),
+             "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=44100",
+             "-filter_complex", "[1:a]volume=0.04[b];[0:a][b]amix=inputs=2:duration=first:normalize=0",
+             "-ac", "2", "-ar", "44100", str(source)], out / "ffmpeg.log")
+        return {"sha256": hashlib.sha256(source.read_bytes()).hexdigest()}
+
+    def download():
+        from huggingface_hub import snapshot_download
+        snapshot_download("Systran/faster-whisper-base", local_dir=models / "whisper")
+        snapshot_download("aware-ai/wav2vec2-base-german",
+                          allow_patterns=["*.json", "model.safetensors"], local_dir=models / "ctc")
+        return {"whisper": "Systran/faster-whisper-base", "ctc": "aware-ai/wav2vec2-base-german"}
+
+    def separate():
+        run([sys.executable, "-m", "demucs", "-n", "htdemucs", "-d", "cpu", "-j", "1",
+             "--segment", "5", "--shifts", "0", "--two-stems", "vocals",
+             "-o", str(out / "separated"), str(source)], out / "demucs.log")
+        if not vocals.is_file() or not vocals.stat().st_size:
+            raise ValueError("No separated vocals produced.")
+        return {"vocals_sha256": hashlib.sha256(vocals.read_bytes()).hexdigest()}
+
+    def whisper():
+        run([sys.executable, "-m", "whisperx", str(vocals), "--language", "de",
+             "--model", str(models / "whisper"), "--device", "cpu", "--compute_type", "int8",
+             "--batch_size", "1", "--vad_method", "silero", "--model_cache_only", "True",
+             "--output_dir", str(out / "whisperx"), "--output_format", "json",
+             "--interpolate_method", "nearest"], out / "whisperx.log")
+        data = json.loads((out / "whisperx" / "vocals.json").read_text(encoding="utf-8"))
+        words = data.get("word_segments", [])
+        timed = [w for w in words if isinstance(w.get("start"), (int, float)) and
+                 isinstance(w.get("end"), (int, float)) and w["end"] > w["start"] >= 0]
+        if not timed:
+            raise ValueError("WhisperX did not emit timed words.")
+        return {"word_count": len(words), "timed_word_count": len(timed)}
+
+    def ctc():
+        data = LocalGermanCTC(models / "ctc").transcribe(source)
+        (out / "ctc.json").write_text(json.dumps(data, ensure_ascii=False, indent=2,
+                                                 allow_nan=False), encoding="utf-8")
+        if not data.get("words"):
+            raise ValueError("CTC emitted no words.")
+        return {"word_count": len(data["words"]), "timing_valid": data["timing_valid"]}
+
+    os.environ.setdefault("OMP_NUM_THREADS", "2")
+    os.environ.setdefault("MKL_NUM_THREADS", "2")
+    if not stage("fixture", fixture):
+        return 1
+    stage("waveform", lambda: waveform(source))
+    downloaded = stage("model_downloads", download)
+    if downloaded:
+        separated = stage("demucs", separate)
+        if separated:
+            stage("whisperx", whisper)
+        stage("ctc", ctc)
+    required = ("fixture", "waveform", "model_downloads", "demucs", "whisperx", "ctc")
+    return 0 if all(report["stages"].get(name, {}).get("status") == "completed"
+                    for name in required) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
