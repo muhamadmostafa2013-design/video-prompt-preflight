@@ -10,10 +10,10 @@ import sys
 from pathlib import Path
 
 from vpp.acoustic_models import LocalGermanCTC
-from vpp.waveform import waveform
 from vpp.reference_alignment import reference_align
-from vpp.song_validation import inspect_track, vocal_energy
 from vpp.song_alignment import _duration
+from vpp.song_validation import inspect_track, vocal_energy
+from vpp.waveform import waveform
 
 REFERENCE = "Ein Nomen und ein Verb. Ich muss eine Entscheidung treffen."
 
@@ -29,16 +29,23 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--models", required=True)
     parser.add_argument("--benchmark", action="store_true", help="Large-v3 and alternate CTC comparison")
+    parser.add_argument("--audio", help="Authorized local recording, never downloaded from an arbitrary URL")
+    parser.add_argument("--lyrics", help="Confirmed full sung text for the recording")
     args = parser.parse_args()
+    if bool(args.audio) != bool(args.lyrics):
+        parser.error("--audio and --lyrics must be provided together")
+    reference = Path(args.lyrics).read_text(encoding="utf-8-sig").strip() if args.lyrics else REFERENCE
+    if not reference:
+        parser.error("Reference must not be empty")
     out = Path(args.output).resolve()
     models = Path(args.models).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    report = {"fixture_type": "synthetic_german_speech_with_tone_not_singing",
-              "reference": REFERENCE, "publication_approved": False,
+    report = {"fixture_type": "user_supplied_recording" if args.audio else "synthetic_german_speech_with_tone_not_singing",
+              "reference": reference, "publication_approved": False,
               "human_listening_verified": False, "stages": {}}
     source = out / "speech-mix.wav"
     lyrics = out / "reference.txt"
-    lyrics.write_text(REFERENCE, encoding="utf-8")
+    lyrics.write_text(reference, encoding="utf-8")
     whisper_id = "Systran/faster-whisper-large-v3" if args.benchmark else "Systran/faster-whisper-base"
     ctc_ids = ["aware-ai/wav2vec2-base-german"]
     if args.benchmark:
@@ -59,6 +66,16 @@ def main():
                 indent=2, allow_nan=False), encoding="utf-8")
 
     def fixture():
+        if args.audio:
+            path = Path(args.audio).resolve(strict=True)
+            duration = _duration(path)
+            if duration > 90:
+                raise ValueError("Full reference benchmark supports recordings up to 90 seconds.")
+            run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-vn", "-ac", "2",
+                 "-ar", "44100", str(source)], out / "ffmpeg.log")
+            return {"sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                    "original_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                    "duration_seconds": _duration(source)}
         run(["espeak-ng", "-v", "de", "-s", "140", "-w", str(out / "speech.wav"), REFERENCE],
             out / "speech.log")
         run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(out / "speech.wav"),
@@ -97,7 +114,7 @@ def main():
         if not timed:
             raise ValueError("WhisperX did not emit timed words.")
         return {"word_count": len(words), "timed_word_count": len(timed),
-                "diagnostics": inspect_track(words, _duration(audio), reference=REFERENCE)}
+                "diagnostics": inspect_track(words, _duration(audio), reference=reference)}
 
     def ctc(audio, index, label):
         data = LocalGermanCTC(models / f"ctc-{index}").transcribe(audio)
@@ -106,7 +123,7 @@ def main():
         if not data.get("words"):
             raise ValueError("CTC emitted no words.")
         return {"word_count": len(data["words"]), "timing_valid": data["timing_valid"],
-                "diagnostics": inspect_track(data["words"], _duration(audio), reference=REFERENCE)}
+                "diagnostics": inspect_track(data["words"], _duration(audio), reference=reference)}
 
     os.environ.setdefault("OMP_NUM_THREADS", "2")
     os.environ.setdefault("MKL_NUM_THREADS", "2")
