@@ -29,13 +29,14 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - name: Require explicit song run and verify exact input
+      - name: Verify authorized song input and explicit benchmark request
         id: gate
         shell: bash
         run: |
           if ! git log -1 --format=%s | grep -Fq '[suez-song]'; then
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No explicit song benchmark requested."
+            echo "::notice::No explicit song benchmark requested. Inference skipped; no accuracy result." 
+            echo "Inference skipped: no benchmark requested." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           echo "f4901f2649ea0ec2211ffce7e5a11a013c0427c19d8b6d549d85a634b81b8364  benchmarks/suez/Boote_am_Kanal.mp3" | sha256sum -c -
