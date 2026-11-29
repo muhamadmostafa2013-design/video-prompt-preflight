@@ -1,0 +1,69 @@
+name: cloud-audio-smoke
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'scripts/cloud_audio_smoke.py'
+      - '.github/workflows/cloud-audio-smoke.yml'
+permissions:
+  contents: read
+concurrency:
+  group: cloud-audio-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  acoustic:
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/vpp-acoustic-drift-audit-2026-11-26')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Limit expensive runs to explicit requests
+        id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          if [[ "$EVENT" == "workflow_dispatch" ]] || git show -s --format=%s "$HEAD_SHA" | grep -Fq '[cloud-audio]'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Cloud inference not requested for this commit."
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.run == 'true'
+        with:
+          python-version: '3.11'
+      - name: Install native tools
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg espeak-ng
+      - name: Install tested model stack
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch==2.8.0 torchaudio==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e . whisperx==3.7.4 demucs==4.0.1 'transformers>=4.48,<5'
+          python -m pip check
+          python -m pip freeze > cloud-environment.txt
+      - name: Real inference on generated German speech
+        if: steps.gate.outputs.run == 'true'
+        run: python scripts/cloud_audio_smoke.py --output cloud-results --models "${{ runner.temp }}/vpp-models"
+      - name: Upload diagnostics only (no media or model weights)
+        if: always() && steps.gate.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vpp-cloud-audio-report
+          path: |
+            cloud-environment.txt
+            cloud-results/*.json
+            cloud-results/*.log
+            cloud-results/whisperx/*.json
+          if-no-files-found: warn
+          retention-days: 7
