@@ -77,3 +77,10 @@ The desktop worker uses Demucs + WhisperX and an independent local German CTC mo
 ### Real-song validation gate (not yet executed)
 
 Use at least three rights-cleared German recordings with different tempo, accompaniment and repeated lines; include an intentionally delayed SRT and an independently timestamped human reference for each. Keep songs and annotations private unless explicitly licensed for distribution. Record model and weight identifiers, WER, unmeasured-cue rate, signed onset/offset error against human annotations, MAE, p95, maximum error and every failed/blocked case. Include two independent German-speaking listeners and resolve disagreement before scoring pronunciation. Do not count synthetic tones or mocked model tracks as real singing validation. No commercial release until this evidence and Windows installation/launch checks are reviewed.
+
+
+## GitHub-hosted acoustic smoke
+
+The cloud-audio-smoke workflow installs the tested CPU model stack on an Ubuntu GitHub-hosted runner and invokes scripts/cloud_audio_smoke.py. It generates a short German eSpeak speech fixture mixed with a tone, downloads the Whisper Base and German CTC weights, runs real FFmpeg, Demucs, WhisperX and CTC inference, and retains JSON diagnostics/logs for seven days. It does not upload media, weights, private Windows files or local test reports. It is a smoke test, not real singing or pronunciation certification. Empty model output or any failed required stage fails the command. No publication approval is granted.
+
+The job has a 35-minute limit and only runs on this development PR when the head commit subject includes [cloud-audio], or on explicit workflow_dispatch once the workflow is available on the default branch. This avoids running heavy inference on every code update. GitHub-hosted runner availability and account quota/billing still apply. To repeat before merge, rerun the explicit cloud-audio workflow attempt from Actions. Real-song validation requires a separately authorized recording and human timing/phonetic reference; do not commit private or unlicensed recordings to the repository. The local Windows test remains available independently.
