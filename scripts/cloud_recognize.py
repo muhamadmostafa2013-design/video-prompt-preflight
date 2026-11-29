@@ -1,0 +1,73 @@
+"""Offline-VAD recognition using faster-whisper's bundled Silero, then WhisperX alignment."""
+from __future__ import annotations
+
+import argparse
+import gc
+import json
+from importlib.metadata import version
+from pathlib import Path
+
+from vpp.song_alignment import _duration, _hash, _tokens
+
+
+def preserve_lexical_evidence(text, words):
+    """An aligner must not silently delete or change independently recognized text."""
+    tokens = _tokens(text)
+    if tokens == [token for row in words for token in _tokens(row["word"])]:
+        return words
+    return [{"word": token, "start": None, "end": None, "score": None} for token in tokens]
+
+
+def recognize(audio, model_path):
+    from faster_whisper import WhisperModel
+    import whisperx
+
+    if version("whisperx") != "3.7.4" or version("faster-whisper") != "1.2.1":
+        raise ValueError("Unexpected model runtime version.")
+    path = Path(audio).resolve(strict=True)
+    duration = _duration(path)
+    if not 0 < duration <= 90:
+        raise ValueError("Cloud recognition supports at most 90 seconds.")
+    model = WhisperModel(str(Path(model_path).resolve(strict=True)), device="cpu",
+                         compute_type="int8", cpu_threads=2, local_files_only=True)
+    # Bundled ONNX Silero VAD, no torch.hub code or GitHub API request.
+    segments, _ = model.transcribe(str(path), language="de", task="transcribe",
+                                   beam_size=5, vad_filter=True, word_timestamps=True,
+                                   condition_on_previous_text=False)
+    raw = [{"start": s.start, "end": s.end, "text": s.text,
+            "words": [{"word": w.word, "start": w.start, "end": w.end,
+                       "asr_probability": w.probability} for w in (s.words or [])]}
+           for s in segments]
+    del model
+    gc.collect()
+    if not raw or not _tokens(" ".join(s["text"] for s in raw)):
+        raise ValueError("Empty independent ASR result.")
+    aligner, metadata = whisperx.load_align_model(language_code="de", device="cpu")
+    signal = whisperx.load_audio(str(path))
+    aligned = whisperx.align([{"start": s["start"], "end": s["end"], "text": s["text"]}
+                              for s in raw], aligner, metadata, signal, "cpu",
+                             interpolate_method="nearest", return_char_alignments=False)
+    text = " ".join(s["text"] for s in raw)
+    words = preserve_lexical_evidence(text, aligned.get("word_segments", []))
+    return {"language": "de", "backend": "faster-whisper+whisperx-alignment",
+            "vad": "faster-whisper bundled Silero ONNX", "audio_sha256": _hash(path),
+            "source_duration_seconds": duration, "raw_segments": raw,
+            "segments": aligned.get("segments", []), "word_segments": words,
+            "independent_text": text, "publication_approved": False}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--audio", required=True)
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--output", required=True)
+    args = parser.parse_args()
+    data = recognize(args.audio, args.model)
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("x", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False, indent=2, allow_nan=False)
+
+
+if __name__ == "__main__":
+    main()
