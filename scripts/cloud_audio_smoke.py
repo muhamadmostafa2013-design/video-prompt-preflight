@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from vpp.acoustic_models import LocalGermanCTC, phoneme_evidence
@@ -60,6 +61,7 @@ def main():
     vocals = out / "separated" / "htdemucs" / source.stem / "vocals.wav"
 
     def stage(name, action):
+        started = time.monotonic()
         try:
             data = action()
             report["stages"][name] = {"status": "completed", "evidence": data}
@@ -69,6 +71,8 @@ def main():
                                       "error": str(exc)}
             return False
         finally:
+            report["stages"][name]["elapsed_seconds"] = round(time.monotonic()-started, 3)
+            print(name, report["stages"][name]["status"], report["stages"][name]["elapsed_seconds"], flush=True)
             (out / "cloud-summary.json").write_text(json.dumps(report, ensure_ascii=False,
                 indent=2, allow_nan=False), encoding="utf-8")
 
@@ -93,11 +97,31 @@ def main():
 
     def download():
         from huggingface_hub import snapshot_download
-        snapshot_download(whisper_id, local_dir=models / "whisper")
+        records = []
+        def fetch(model_id, folder, required, patterns=None):
+            # Cache-only first; incomplete directories are never treated as hits.
+            try:
+                snapshot = Path(snapshot_download(model_id, cache_dir=models / "hub",
+                                                  local_files_only=True, allow_patterns=patterns))
+                if not all((snapshot / name).is_file() and (snapshot / name).stat().st_size
+                           for name in required):
+                    raise ValueError("Incomplete cached snapshot.")
+                hit = True
+            except (OSError, ValueError):
+                snapshot = Path(snapshot_download(model_id, cache_dir=models / "hub",
+                                                  allow_patterns=patterns))
+                hit = False
+            if not all((snapshot / name).is_file() and (snapshot / name).stat().st_size
+                       for name in required):
+                raise ValueError("Required model files missing: " + model_id)
+            records.append({"id": model_id, "revision": snapshot.name,
+                            "local_cache_hit": hit})
+            folder.symlink_to(snapshot.resolve(), target_is_directory=True)
+        fetch(whisper_id, models / "whisper", ["model.bin", "config.json", "tokenizer.json"])
         for i, model_id in enumerate(ctc_ids):
-            snapshot_download(model_id, allow_patterns=["*.json", "model.safetensors"],
-                              local_dir=models / f"ctc-{i}")
-        return {"whisper": whisper_id, "ctc": ctc_ids}
+            fetch(model_id, models / f"ctc-{i}", ["config.json", "model.safetensors",
+                  "preprocessor_config.json", "vocab.json"], ["*.json", "model.safetensors"])
+        return {"whisper": whisper_id, "ctc": ctc_ids, "snapshots": records}
 
     def separate():
         run([sys.executable, "-m", "demucs", "-n", "htdemucs", "-d", "cpu", "-j", "1",
@@ -118,18 +142,18 @@ def main():
 
     def whisper(audio, label):
         folder = out / f"whisperx-{label}"
-        run([sys.executable, "-m", "whisperx", str(audio), "--language", "de",
-             "--model", str(models / "whisper"), "--device", "cpu", "--compute_type", "int8",
-             "--batch_size", "1", "--vad_method", "silero", "--model_cache_only", "True",
-             "--output_dir", str(folder), "--output_format", "json",
-             "--interpolate_method", "nearest"], out / f"whisperx-{label}.log")
-        data = json.loads((folder / f"{audio.stem}.json").read_text(encoding="utf-8"))
+        target = folder / f"{audio.stem}.json"
+        run([sys.executable, str(Path(__file__).with_name("cloud_recognize.py")),
+             "--audio", str(audio), "--model", str(models / "whisper"),
+             "--output", str(target)], out / f"whisperx-{label}.log")
+        data = json.loads(target.read_text(encoding="utf-8"))
         words = data.get("word_segments", [])
         timed = [w for w in words if isinstance(w.get("start"), (int, float)) and
                  isinstance(w.get("end"), (int, float)) and w["end"] > w["start"] >= 0]
-        if not timed:
-            raise ValueError("WhisperX did not emit timed words.")
+        if not words:
+            raise ValueError("Recognizer did not emit independent words.")
         return {"word_count": len(words), "timed_word_count": len(timed),
+                "backend": data["backend"], "vad": data["vad"],
                 "diagnostics": inspect_track(words, _duration(audio), quiet, reference=reference)}
 
     def ctc(audio, index, label):
@@ -153,8 +177,9 @@ def main():
             stage("vocal_energy", analyze_energy)
             stage("whisperx", lambda: whisper(vocals, "vocals"))
         stage("ctc", lambda: ctc(source, 0, "original"))
-        if args.benchmark and separated:
+        if separated:
             stage("whisper_original", lambda: whisper(source, "original"))
+        if args.benchmark and separated:
             stage("reference_align", lambda: reference_align(vocals, lyrics))
             for i in range(len(ctc_ids)):
                 stage(f"ctc_{i}_vocals", lambda i=i: ctc(vocals, i, "vocals"))
@@ -164,7 +189,7 @@ def main():
         stage("phoneme_review", lambda: pronunciation_review(
             json.loads(Path(args.phoneme_reference).read_text(encoding="utf-8-sig")),
             phoneme_evidence(args.phoneme_audio, args.phoneme_model)))
-    required = ("fixture", "waveform", "model_downloads", "demucs", "vocal_energy", "whisperx", "ctc")
+    required = ("fixture", "waveform", "model_downloads", "demucs", "vocal_energy", "whisperx", "whisper_original", "ctc")
     if args.benchmark:
         required += ("whisper_original", "vocal_energy", "reference_align", "ctc_0_vocals",
                      "ctc_1_vocals", "ctc_1_original")
