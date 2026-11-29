@@ -17,13 +17,14 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         model: [base, large-v3]
     env:
       OMP_NUM_THREADS: '2'
       MKL_NUM_THREADS: '2'
       PYTHONUTF8: '1'
+      TORCH_HOME: ${{ runner.temp }}/vpp-torch
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,14 +47,29 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         with:
           python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            requirements-cloud.txt
+            pyproject.toml
+      - name: Restore model weights
+        id: models
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/suez-models/hub
+            ${{ runner.temp }}/vpp-torch/hub/checkpoints
+          key: vpp-models-v1-${{ runner.os }}-${{ matrix.model }}-${{ hashFiles('requirements-cloud.txt') }}
       - name: Install native tools and model stack
         if: steps.gate.outputs.run == 'true'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
           python -m pip install --upgrade pip
           python -m pip install torch==2.8.0 torchaudio==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install -e . whisperx==3.7.4 demucs==4.0.1 'transformers>=4.48,<5'
+          python -m pip install -e . -r requirements-cloud.txt
           python -m pip check
           python -m pip freeze > song-environment.txt
       - name: Full song model evaluation
@@ -65,6 +81,14 @@ jobs:
           flags=()
           if [[ "$MODEL" == 'large-v3' ]]; then flags+=(--benchmark); fi
           python scripts/cloud_audio_smoke.py "${flags[@]}" --audio benchmarks/suez/Boote_am_Kanal.mp3 --lyrics benchmarks/suez/Suezkanal_lyrics.txt --output song-results --models "${{ runner.temp }}/suez-models"
+      - name: Save model cache (including when evaluation fails)
+        if: always() && steps.gate.outputs.run == 'true' && steps.models.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/suez-models/hub
+            ${{ runner.temp }}/vpp-torch/hub/checkpoints
+          key: ${{ steps.models.outputs.cache-primary-key }}
       - name: Save diagnostics only
         if: always() && steps.gate.outputs.run == 'true'
         uses: actions/upload-artifact@v4
