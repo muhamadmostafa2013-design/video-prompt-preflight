@@ -19,8 +19,8 @@ def preserve_lexical_evidence(text, words):
 
 
 def recognize(audio, model_path):
-    from faster_whisper import WhisperModel
     import whisperx
+    from faster_whisper import WhisperModel
 
     if version("whisperx") != "3.7.4" or version("faster-whisper") != "1.2.1":
         raise ValueError("Unexpected model runtime version.")
