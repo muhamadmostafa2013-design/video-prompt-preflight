@@ -9,7 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from vpp.acoustic_models import LocalGermanCTC
+from vpp.acoustic_models import LocalGermanCTC, phoneme_evidence
+from vpp.extended_quality import pronunciation_review
 from vpp.reference_alignment import reference_align
 from vpp.song_alignment import _duration
 from vpp.song_validation import inspect_track, vocal_energy
@@ -31,7 +32,13 @@ def main():
     parser.add_argument("--benchmark", action="store_true", help="Large-v3 and alternate CTC comparison")
     parser.add_argument("--audio", help="Authorized local recording, never downloaded from an arbitrary URL")
     parser.add_argument("--lyrics", help="Confirmed full sung text for the recording")
+    parser.add_argument("--phoneme-model", help="Local Wav2Vec2 phoneme model directory")
+    parser.add_argument("--phoneme-audio", help="Short local audio segment (up to 30 seconds)")
+    parser.add_argument("--phoneme-reference", help="Teacher-approved source-bound phone variants JSON")
     args = parser.parse_args()
+    phone_inputs = (args.phoneme_model, args.phoneme_audio, args.phoneme_reference)
+    if any(phone_inputs) and not all(phone_inputs):
+        parser.error("Provide all three phoneme inputs together")
     if bool(args.audio) != bool(args.lyrics):
         parser.error("--audio and --lyrics must be provided together")
     reference = Path(args.lyrics).read_text(encoding="utf-8-sig").strip() if args.lyrics else REFERENCE
@@ -100,6 +107,15 @@ def main():
             raise ValueError("No separated vocals produced.")
         return {"vocals_sha256": hashlib.sha256(vocals.read_bytes()).hexdigest()}
 
+    quiet = []
+
+    def analyze_energy():
+        data = vocal_energy(vocals)
+        if abs(data["duration_seconds"] - _duration(source)) > .15:
+            raise ValueError("Separated vocal duration differs from source.")
+        quiet.extend(data["quiet_intervals"])
+        return data
+
     def whisper(audio, label):
         folder = out / f"whisperx-{label}"
         run([sys.executable, "-m", "whisperx", str(audio), "--language", "de",
@@ -114,7 +130,7 @@ def main():
         if not timed:
             raise ValueError("WhisperX did not emit timed words.")
         return {"word_count": len(words), "timed_word_count": len(timed),
-                "diagnostics": inspect_track(words, _duration(audio), reference=reference)}
+                "diagnostics": inspect_track(words, _duration(audio), quiet, reference=reference)}
 
     def ctc(audio, index, label):
         data = LocalGermanCTC(models / f"ctc-{index}").transcribe(audio)
@@ -123,7 +139,7 @@ def main():
         if not data.get("words"):
             raise ValueError("CTC emitted no words.")
         return {"word_count": len(data["words"]), "timing_valid": data["timing_valid"],
-                "diagnostics": inspect_track(data["words"], _duration(audio), reference=reference)}
+                "diagnostics": inspect_track(data["words"], _duration(audio), quiet, reference=reference)}
 
     os.environ.setdefault("OMP_NUM_THREADS", "2")
     os.environ.setdefault("MKL_NUM_THREADS", "2")
@@ -134,20 +150,26 @@ def main():
     if downloaded:
         separated = stage("demucs", separate)
         if separated:
+            stage("vocal_energy", analyze_energy)
             stage("whisperx", lambda: whisper(vocals, "vocals"))
         stage("ctc", lambda: ctc(source, 0, "original"))
         if args.benchmark and separated:
             stage("whisper_original", lambda: whisper(source, "original"))
-            stage("vocal_energy", lambda: vocal_energy(vocals))
             stage("reference_align", lambda: reference_align(vocals, lyrics))
             for i in range(len(ctc_ids)):
                 stage(f"ctc_{i}_vocals", lambda i=i: ctc(vocals, i, "vocals"))
                 if i:
                     stage(f"ctc_{i}_original", lambda i=i: ctc(source, i, "original"))
-    required = ("fixture", "waveform", "model_downloads", "demucs", "whisperx", "ctc")
+    if all(phone_inputs):
+        stage("phoneme_review", lambda: pronunciation_review(
+            json.loads(Path(args.phoneme_reference).read_text(encoding="utf-8-sig")),
+            phoneme_evidence(args.phoneme_audio, args.phoneme_model)))
+    required = ("fixture", "waveform", "model_downloads", "demucs", "vocal_energy", "whisperx", "ctc")
     if args.benchmark:
         required += ("whisper_original", "vocal_energy", "reference_align", "ctc_0_vocals",
                      "ctc_1_vocals", "ctc_1_original")
+    if all(phone_inputs):
+        required += ("phoneme_review",)
     return 0 if all(report["stages"].get(name, {}).get("status") == "completed"
                     for name in required) else 1
 
