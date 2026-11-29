@@ -13,6 +13,7 @@ from pathlib import Path
 from vpp.acoustic_models import LocalGermanCTC, phoneme_evidence
 from vpp.extended_quality import pronunciation_review
 from vpp.reference_alignment import reference_align
+from vpp.singing_accuracy import TOPIC_TERMS, compare_boundaries, score_candidate
 from vpp.song_alignment import _duration
 from vpp.song_validation import inspect_track, vocal_energy
 from vpp.waveform import waveform
@@ -30,6 +31,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True)
     parser.add_argument("--models", required=True)
+    parser.add_argument("--accuracy", action="store_true", help="Compare free and vocabulary-biased recognition")
     parser.add_argument("--benchmark", action="store_true", help="Large-v3 and alternate CTC comparison")
     parser.add_argument("--audio", help="Authorized local recording, never downloaded from an arbitrary URL")
     parser.add_argument("--lyrics", help="Confirmed full sung text for the recording")
@@ -37,6 +39,8 @@ def main():
     parser.add_argument("--phoneme-audio", help="Short local audio segment (up to 30 seconds)")
     parser.add_argument("--phoneme-reference", help="Teacher-approved source-bound phone variants JSON")
     args = parser.parse_args()
+    if args.accuracy and (not args.audio or not args.benchmark):
+        parser.error("--accuracy requires --audio, --lyrics and --benchmark")
     phone_inputs = (args.phoneme_model, args.phoneme_audio, args.phoneme_reference)
     if any(phone_inputs) and not all(phone_inputs):
         parser.error("Provide all three phoneme inputs together")
@@ -142,19 +146,26 @@ def main():
         quiet.extend(data["quiet_intervals"])
         return data
 
-    def whisper(audio, label):
+    candidates = {}
+
+    def whisper(audio, label, *, hotwords=None, beam_size=5):
         folder = out / f"whisperx-{label}"
         target = folder / f"{audio.stem}.json"
-        run([sys.executable, str(Path(__file__).with_name("cloud_recognize.py")),
-             "--audio", str(audio), "--model", str(models / "whisper"),
-             "--output", str(target)], out / f"whisperx-{label}.log")
+        command = [sys.executable, str(Path(__file__).with_name("cloud_recognize.py")),
+                   "--audio", str(audio), "--model", str(models / "whisper"),
+                   "--output", str(target), "--beam-size", str(beam_size)]
+        if hotwords:
+            command += ["--hotwords", hotwords]
+        run(command, out / f"whisperx-{label}.log")
         data = json.loads(target.read_text(encoding="utf-8"))
         words = data.get("word_segments", [])
         timed = [w for w in words if isinstance(w.get("start"), (int, float)) and
                  isinstance(w.get("end"), (int, float)) and w["end"] > w["start"] >= 0]
         if not words:
             raise ValueError("Recognizer did not emit independent words.")
+        candidates[label] = data
         return {"word_count": len(words), "timed_word_count": len(timed),
+                "accuracy": score_candidate(reference, data, _duration(audio), quiet),
                 "backend": data["backend"], "vad": data["vad"],
                 "diagnostics": inspect_track(words, _duration(audio), quiet, reference=reference)}
 
@@ -183,6 +194,16 @@ def main():
             stage("whisper_original", lambda: whisper(source, "original"))
         if args.benchmark and separated:
             stage("reference_align", lambda: reference_align(vocals, lyrics))
+            if args.accuracy:
+                for audio, label in ((source, "original"), (vocals, "vocals")):
+                    stage(f"biased_{label}", lambda audio=audio, label=label: whisper(
+                        audio, label+"-biased", hotwords="; ".join(TOPIC_TERMS)))
+                def compare():
+                    duration = _duration(source)
+                    return {mode: compare_boundaries(candidates[a], candidates[b], duration, reference)
+                            for mode, a, b in (("free", "original", "vocals"),
+                                                ("biased", "original-biased", "vocals-biased"))}
+                stage("timing_comparison", compare)
             for i in range(len(ctc_ids)):
                 stage(f"ctc_{i}_vocals", lambda i=i: ctc(vocals, i, "vocals"))
                 if i:
@@ -195,6 +216,8 @@ def main():
     if args.benchmark:
         required += ("whisper_original", "vocal_energy", "reference_align", "ctc_0_vocals",
                      "ctc_1_vocals", "ctc_1_original")
+    if args.accuracy:
+        required += ("biased_original", "biased_vocals", "timing_comparison")
     if all(phone_inputs):
         required += ("phoneme_review",)
     return 0 if all(report["stages"].get(name, {}).get("status") == "completed"
