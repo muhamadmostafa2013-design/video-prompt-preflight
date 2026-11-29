@@ -18,7 +18,7 @@ def preserve_lexical_evidence(text, words):
     return [{"word": token, "start": None, "end": None, "score": None} for token in tokens]
 
 
-def recognize(audio, model_path):
+def recognize(audio, model_path, *, hotwords=None, beam_size=5):
     import whisperx
     from faster_whisper import WhisperModel
 
@@ -32,8 +32,8 @@ def recognize(audio, model_path):
                          compute_type="int8", cpu_threads=2, local_files_only=True)
     # Bundled ONNX Silero VAD, no torch.hub code or GitHub API request.
     segments, _ = model.transcribe(str(path), language="de", task="transcribe",
-                                   beam_size=5, vad_filter=True, word_timestamps=True,
-                                   condition_on_previous_text=False)
+                                   beam_size=beam_size, vad_filter=True, word_timestamps=True,
+                                   condition_on_previous_text=False, hotwords=hotwords)
     raw = [{"start": s.start, "end": s.end, "text": s.text,
             "words": [{"word": w.word, "start": w.start, "end": w.end,
                        "asr_probability": w.probability} for w in (s.words or [])]}
@@ -53,7 +53,8 @@ def recognize(audio, model_path):
             "vad": "faster-whisper bundled Silero ONNX", "audio_sha256": _hash(path),
             "source_duration_seconds": duration, "raw_segments": raw,
             "segments": aligned.get("segments", []), "word_segments": words,
-            "independent_text": text, "publication_approved": False}
+            "independent_text": text, "recognition_mode": "context_biased" if hotwords else "unprompted",
+            "hotwords": hotwords, "beam_size": beam_size, "publication_approved": False}
 
 
 def main():
@@ -61,8 +62,10 @@ def main():
     parser.add_argument("--audio", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--hotwords", help="Topic vocabulary only, not full reference lyrics")
+    parser.add_argument("--beam-size", type=int, choices=(5, 8), default=5)
     args = parser.parse_args()
-    data = recognize(args.audio, args.model)
+    data = recognize(args.audio, args.model, hotwords=args.hotwords, beam_size=args.beam_size)
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x", encoding="utf-8") as handle:
