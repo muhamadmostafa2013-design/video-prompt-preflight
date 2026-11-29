@@ -11,6 +11,9 @@ from pathlib import Path
 
 from vpp.acoustic_models import LocalGermanCTC
 from vpp.waveform import waveform
+from vpp.reference_alignment import reference_align
+from vpp.song_validation import inspect_track, vocal_energy
+from vpp.song_alignment import _duration
 
 REFERENCE = "Ein Nomen und ein Verb. Ich muss eine Entscheidung treffen."
 
@@ -25,6 +28,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True)
     parser.add_argument("--models", required=True)
+    parser.add_argument("--benchmark", action="store_true", help="Large-v3 and alternate CTC comparison")
     args = parser.parse_args()
     out = Path(args.output).resolve()
     models = Path(args.models).resolve()
@@ -33,6 +37,12 @@ def main():
               "reference": REFERENCE, "publication_approved": False,
               "human_listening_verified": False, "stages": {}}
     source = out / "speech-mix.wav"
+    lyrics = out / "reference.txt"
+    lyrics.write_text(REFERENCE, encoding="utf-8")
+    whisper_id = "Systran/faster-whisper-large-v3" if args.benchmark else "Systran/faster-whisper-base"
+    ctc_ids = ["aware-ai/wav2vec2-base-german"]
+    if args.benchmark:
+        ctc_ids.append("oliverguhr/wav2vec2-base-german-cv9")
     vocals = out / "separated" / "htdemucs" / source.stem / "vocals.wav"
 
     def stage(name, action):
@@ -59,10 +69,11 @@ def main():
 
     def download():
         from huggingface_hub import snapshot_download
-        snapshot_download("Systran/faster-whisper-base", local_dir=models / "whisper")
-        snapshot_download("aware-ai/wav2vec2-base-german",
-                          allow_patterns=["*.json", "model.safetensors"], local_dir=models / "ctc")
-        return {"whisper": "Systran/faster-whisper-base", "ctc": "aware-ai/wav2vec2-base-german"}
+        snapshot_download(whisper_id, local_dir=models / "whisper")
+        for i, model_id in enumerate(ctc_ids):
+            snapshot_download(model_id, allow_patterns=["*.json", "model.safetensors"],
+                              local_dir=models / f"ctc-{i}")
+        return {"whisper": whisper_id, "ctc": ctc_ids}
 
     def separate():
         run([sys.executable, "-m", "demucs", "-n", "htdemucs", "-d", "cpu", "-j", "1",
@@ -72,27 +83,30 @@ def main():
             raise ValueError("No separated vocals produced.")
         return {"vocals_sha256": hashlib.sha256(vocals.read_bytes()).hexdigest()}
 
-    def whisper():
-        run([sys.executable, "-m", "whisperx", str(vocals), "--language", "de",
+    def whisper(audio, label):
+        folder = out / f"whisperx-{label}"
+        run([sys.executable, "-m", "whisperx", str(audio), "--language", "de",
              "--model", str(models / "whisper"), "--device", "cpu", "--compute_type", "int8",
              "--batch_size", "1", "--vad_method", "silero", "--model_cache_only", "True",
-             "--output_dir", str(out / "whisperx"), "--output_format", "json",
-             "--interpolate_method", "nearest"], out / "whisperx.log")
-        data = json.loads((out / "whisperx" / "vocals.json").read_text(encoding="utf-8"))
+             "--output_dir", str(folder), "--output_format", "json",
+             "--interpolate_method", "nearest"], out / f"whisperx-{label}.log")
+        data = json.loads((folder / f"{audio.stem}.json").read_text(encoding="utf-8"))
         words = data.get("word_segments", [])
         timed = [w for w in words if isinstance(w.get("start"), (int, float)) and
                  isinstance(w.get("end"), (int, float)) and w["end"] > w["start"] >= 0]
         if not timed:
             raise ValueError("WhisperX did not emit timed words.")
-        return {"word_count": len(words), "timed_word_count": len(timed)}
+        return {"word_count": len(words), "timed_word_count": len(timed),
+                "diagnostics": inspect_track(words, _duration(audio), reference=REFERENCE)}
 
-    def ctc():
-        data = LocalGermanCTC(models / "ctc").transcribe(source)
-        (out / "ctc.json").write_text(json.dumps(data, ensure_ascii=False, indent=2,
+    def ctc(audio, index, label):
+        data = LocalGermanCTC(models / f"ctc-{index}").transcribe(audio)
+        (out / f"ctc-{index}-{label}.json").write_text(json.dumps(data, ensure_ascii=False, indent=2,
                                                  allow_nan=False), encoding="utf-8")
         if not data.get("words"):
             raise ValueError("CTC emitted no words.")
-        return {"word_count": len(data["words"]), "timing_valid": data["timing_valid"]}
+        return {"word_count": len(data["words"]), "timing_valid": data["timing_valid"],
+                "diagnostics": inspect_track(data["words"], _duration(audio), reference=REFERENCE)}
 
     os.environ.setdefault("OMP_NUM_THREADS", "2")
     os.environ.setdefault("MKL_NUM_THREADS", "2")
@@ -103,9 +117,20 @@ def main():
     if downloaded:
         separated = stage("demucs", separate)
         if separated:
-            stage("whisperx", whisper)
-        stage("ctc", ctc)
+            stage("whisperx", lambda: whisper(vocals, "vocals"))
+        stage("ctc", lambda: ctc(source, 0, "original"))
+        if args.benchmark and separated:
+            stage("whisper_original", lambda: whisper(source, "original"))
+            stage("vocal_energy", lambda: vocal_energy(vocals))
+            stage("reference_align", lambda: reference_align(vocals, lyrics))
+            for i in range(len(ctc_ids)):
+                stage(f"ctc_{i}_vocals", lambda i=i: ctc(vocals, i, "vocals"))
+                if i:
+                    stage(f"ctc_{i}_original", lambda i=i: ctc(source, i, "original"))
     required = ("fixture", "waveform", "model_downloads", "demucs", "whisperx", "ctc")
+    if args.benchmark:
+        required += ("whisper_original", "vocal_energy", "reference_align", "ctc_0_vocals",
+                     "ctc_1_vocals", "ctc_1_original")
     return 0 if all(report["stages"].get(name, {}).get("status") == "completed"
                     for name in required) else 1
 
