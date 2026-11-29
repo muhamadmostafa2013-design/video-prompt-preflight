@@ -116,6 +116,8 @@ def main():
                 raise ValueError("Required model files missing: " + model_id)
             records.append({"id": model_id, "revision": snapshot.name,
                             "local_cache_hit": hit})
+            if folder.is_symlink():
+                folder.unlink()
             folder.symlink_to(snapshot.resolve(), target_is_directory=True)
         fetch(whisper_id, models / "whisper", ["model.bin", "config.json", "tokenizer.json"])
         for i, model_id in enumerate(ctc_ids):
