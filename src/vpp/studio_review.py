@@ -10,7 +10,8 @@ from .acoustic_models import LocalGermanCTC
 from .acoustic_review import review_evidence
 from .intelligence_workflow import guarded_repair
 from .quality_engine import visual_scan
-from .song_alignment import _hash, run_alignment
+from .song_alignment import _duration, _hash, run_alignment
+from .song_validation import inspect_track, vocal_energy
 from .subtitle_sync import load_evidence, parse_srt
 from .waveform import waveform
 
@@ -74,7 +75,24 @@ def run_desktop_review(video, lyrics, srt, demucs_repo, whisper_model, ctc_model
     if track is not None:
         ctc_review = stage("acoustic_drift_2", lambda: {**review_evidence(video, srt, track),
                                                        "model": track.get("model"), "backend": track.get("backend")})
-    if (aligned is not None and track is not None and primary_review is not None and ctc_review is not None
+    timing_guard = None
+    if aligned is not None and track is not None:
+        def validate_timing():
+            stem = root / "alignment" / "stems" / "htdemucs" / video.stem / "vocals.wav"
+            metadata = json.loads((root / "alignment" / "alignment_report.json").read_text(encoding="utf-8"))
+            energy = vocal_energy(stem)
+            if energy["sha256"] != metadata.get("vocals_sha256"):
+                raise ValueError("Vocal stem hash mismatch.")
+            words, _, _ = load_evidence(video, lyrics, root / "alignment")
+            duration = _duration(video)
+            reference = lyrics.read_text(encoding="utf-8-sig")
+            primary = inspect_track(words, duration, energy["quiet_intervals"], reference)
+            independent = inspect_track(track["words"], duration, energy["quiet_intervals"], reference)
+            return {"decision": "review_only" if primary["decision"] == independent["decision"] == "review_only"
+                    else "blocked", "primary": primary, "independent": independent, "energy": energy}
+        timing_guard = stage("song_timing_guard", validate_timing)
+    if (timing_guard is not None and timing_guard.get("decision") == "review_only"
+            and aligned is not None and track is not None and primary_review is not None and ctc_review is not None
             and primary_review.get("decision") == ctc_review.get("decision") == "review_only" and
             [_hash(p) for p in (video, lyrics, srt)] == source_hashes):
         repair = stage("consensus_repair", lambda: guarded_repair(
@@ -82,7 +100,7 @@ def run_desktop_review(video, lyrics, srt, demucs_repo, whisper_model, ctc_model
         if repair is not None and repair.get("decision") == "review":
             result["decision"] = "review"
     else:
-        result["stages"]["consensus_repair"] = {"status": "blocked", "reason": "Missing or changed evidence."}
+        result["stages"]["consensus_repair"] = {"status": "blocked", "reason": "Missing, changed or rejected acoustic evidence."}
     (root / "project-report.json").write_text(json.dumps(result, ensure_ascii=False, indent=2,
         allow_nan=False), encoding="utf-8")
     return result
