@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: cloud-audio-${{ github.event.pull_request.number || github.ref }}
+  group: cloud-audio-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
 jobs:
   acoustic:
