@@ -441,6 +441,8 @@ def build_parser() -> argparse.ArgumentParser:
     register_acoustic_review(sub)
     from .studio_review import register as register_studio_review
     register_studio_review(sub)
+    from .reference_alignment import register as register_reference_alignment
+    register_reference_alignment(sub)
 
     return p
 
