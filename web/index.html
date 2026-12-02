@@ -28,7 +28,7 @@
   <link rel="stylesheet" href="studio-design.css">
 </head>
 <body class="director-page">
-<a class="skip-link" href="#workspace">Skip to workspace</a><header class="studio-top"><div class="studio-top-inner"><a class="studio-brand" href="index.html" aria-label="VPP Studio home"><span class="brand-mark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M3 5.5 10 19 21 5.5M10 5.5 14 13" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>VPP<span class="brand-light"> Studio</span><small>Video production intelligence</small></span></a><nav class="studio-nav" aria-label="Main workspaces"><a href="index.html" aria-current="page">Director's Room</a><a href="quality-studio.html">Quality Studio</a></nav><span class="local-label"><span aria-hidden="true"></span> Local-first</span></div></header>
+<a class="skip-link" href="#workspace">Skip to workspace</a><header class="studio-top"><div class="studio-top-inner"><a class="studio-brand" href="index.html"><span class="brand-mark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M3 5.5 10 19 21 5.5M10 5.5 14 13" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>VPP<span class="brand-light"> Studio</span><small>Video production intelligence</small></span></a><nav class="studio-nav" aria-label="Main workspaces"><a href="index.html" aria-current="page">Director's Room</a><a href="quality-studio.html">Quality Studio</a></nav><span class="local-label"><span aria-hidden="true"></span> Local-first</span></div></header>
 <main id="workspace" tabindex="-1">
   <header class="hero depth-hero">
     <div class="hero-copy"><div class="eyebrow"><span class="overline">01 / PRODUCTION WORKSPACE</span><span class="badge">Development build</span></div>
@@ -84,7 +84,7 @@
   <section class="card" id="compiled-work">
     <div class="section-title"><span class="icon">🎞️</span><h2>Final Cut Prompt</h2></div>
     <p class="micro">This is the safer version to copy into your video generator.</p>
-    <pre id="compiledOutput">Analyze or verify a prompt.</pre>
+    <pre id="compiledOutput" tabindex="0" role="region" aria-label="Final cut prompt">Analyze or verify a prompt.</pre>
     <div class="actions"><button class="secondary" id="copyBtn">Copy & Roll</button></div>
   </section>
 
@@ -144,7 +144,7 @@
       <button class="secondary" type="button" id="directorCopy" disabled>Copy approved prompt</button>
     </div>
     <p id="directorStatus" role="status" aria-live="polite">Not yet reviewed</p>
-    <div id="directorFindings" class="mini" aria-label="Director review findings"></div>
+    <div id="directorFindings" class="mini" role="group" aria-label="Director review findings"></div>
     <h3>Approved generator prompt</h3>
     <pre id="directorFinalPrompt" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
     <p class="micro">Text-only checks cannot certify full German grammar, pronunciation or final video quality.</p>
@@ -181,9 +181,9 @@
       <button type="button" class="secondary" id="musicCopy">Copy generator prompt</button>
     </div>
     <p id="musicQaStatus" role="status" aria-live="polite"></p>
-    <div id="musicQaFindings" class="mini" aria-label="Music preflight findings"></div>
+    <div id="musicQaFindings" class="mini" role="group" aria-label="Music preflight findings"></div>
     <h3>Generator prompt</h3>
-    <pre id="musicQaPrompt" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:430px;overflow:auto"></pre>
+    <pre id="musicQaPrompt" tabindex="0" role="region" aria-label="Music generator prompt" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:430px;overflow:auto"></pre>
     <p class="micro">Limited curated article dictionary only. The full German text and rendered recording require teacher review.</p>
   </section>
 
@@ -195,7 +195,7 @@
       <div class="advanced-grid">
         <section class="mini"><h3>🧠 Evidence-backed findings</h3><div id="findings"></div></section>
         <section class="mini"><h3>🎬 Three review rounds</h3><div id="rounds"><p>Run Director's Cut ×3 to see the review room.</p></div></section>
-        <section class="mini"><h3>🩻 Scene X-Ray</h3><pre class="hidden-pre" id="sceneOutput"></pre></section>
+        <section class="mini"><h3>🩻 Scene X-Ray</h3><pre class="hidden-pre" id="sceneOutput" tabindex="0" role="region" aria-label="Scene diagnostics"></pre></section>
         <section class="mini"><h3>🍿 Demo buttons</h3><div class="actions"><button class="secondary" id="sampleBtn">Load good take</button><button class="secondary" id="badBtn">Load blooper</button></div></section>
       </div>
       <section class="mini" style="margin-top:14px"><h3>💥 Bloopers Memory</h3><p class="micro">Real generator mistakes saved in this browser become reminders for later prompts.</p><div class="memory-row"><input id="failureCategory" placeholder="category" aria-label="Failure category"/><input id="failureObserved" placeholder="what went wrong" aria-label="Observed failure"/><input id="failureExpected" placeholder="what should happen" aria-label="Expected correct output"/><button class="secondary" id="saveFailureBtn">Save blooper</button></div><div id="failureList"></div></section>

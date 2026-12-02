@@ -70,7 +70,7 @@ button:hover:not(:disabled), .file-pick:hover { transform: none; filter: brightn
 button:active:not(:disabled), .file-pick:active { transform: none; }
 button:disabled, .quality-page button:disabled { opacity: .48; cursor: not-allowed; }
 #analyzeBtn:before, #tripleBtn:before, #optimizeBtn:before, #copyBtn:before { content: none; }
-a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible, .file-pick:focus-visible { outline: 3px solid #c2f5ed; outline-offset: 3px; box-shadow: none; }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible, pre[tabindex="0"]:focus-visible, .file-pick:focus-visible { outline: 3px solid #c2f5ed; outline-offset: 3px; box-shadow: none; }
 .pass { color: #7ee3b0; } .fail { color: #ff9e9e; } .warn { color: #ffda8b; } .info { color: #a5caff; }
 .quality-heading p { margin: 7px 0; }
 .quality-heading .review-notice { border-inline-start: 3px solid #eac479; padding: 9px 12px; color: #ffe1a2; background: #30291f; border-radius: 5px; max-width: 760px; margin-top: 16px; }
