@@ -5,6 +5,7 @@ import json
 from importlib.metadata import version
 from pathlib import Path
 
+from .acoustic_models import normalize_model_words
 from .song_alignment import _duration, _hash, _tokens
 from .song_validation import inspect_track, vocal_energy
 
@@ -13,6 +14,7 @@ def reference_align(audio, lyrics, *, align_model=None, device="cpu"):
     """One full recording up to 90 seconds, with original lyric text preserved."""
     path = Path(audio).resolve(strict=True)
     reference = Path(lyrics).resolve(strict=True)
+    source_hash, reference_hash = _hash(path), _hash(reference)
     duration = _duration(path)
     if duration > 90:
         raise ValueError("Reference alignment supports 90 seconds; longer songs need reviewed sections.")
@@ -33,11 +35,13 @@ def reference_align(audio, lyrics, *, align_model=None, device="cpu"):
     result = whisperx.align([{"start": 0.0, "end": duration, "text": text}],
                             model, metadata, signal, device,
                             interpolate_method="nearest", return_char_alignments=True)
-    words = result.get("word_segments", [])
+    words = normalize_model_words(result.get("word_segments", []))
     energy = vocal_energy(path)
-    audit = inspect_track(words, duration, energy["quiet_intervals"], text)
-    return {"mode": "reference_constrained_candidate", "source_sha256": _hash(path),
-            "reference_sha256": _hash(reference), "duration_seconds": duration,
+    if energy["sha256"] != source_hash or _hash(path) != source_hash or _hash(reference) != reference_hash:
+        raise ValueError("Source or reference changed during alignment.")
+    audit = inspect_track(words, duration, energy["quiet_intervals"], text, require_alignment_score=True)
+    return {"mode": "reference_constrained_candidate", "source_sha256": source_hash,
+            "reference_sha256": reference_hash, "duration_seconds": duration,
             "reference_lines": lines, "words": words, "diagnostics": audit,
             "independent_recognition": False, "repair_authorized": False,
             "publication_approved": False,

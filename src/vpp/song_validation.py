@@ -44,7 +44,7 @@ def vocal_energy(audio):
             "limitations": "Quiet stem energy only; not VAD, music classification or phoneme evidence."}
 
 
-def inspect_track(words, duration, quiet=(), reference=None):
+def inspect_track(words, duration, quiet=(), reference=None, *, require_alignment_score=False):
     if not _number(duration) or not 0 < duration <= 300:
         raise ValueError("Invalid actual media duration.")
     if not isinstance(words, list) or len(words) > 2000:
@@ -71,7 +71,9 @@ def inspect_track(words, duration, quiet=(), reference=None):
         if any(min(end, b)-max(start, a) >= .25 for a, b in quiet):
             issues.append({"index": i, "code": "word_crosses_quiet_stem"})
         score = row.get("score")
-        if score is not None and (not _number(score) or not .5 <= score <= 1):
+        if score is None and require_alignment_score:
+            issues.append({"index": i, "code": "missing_alignment_score"})
+        elif score is not None and (not _number(score) or not .5 <= score <= 1):
             issues.append({"index": i, "code": "low_or_invalid_alignment_score"})
     if not observed:
         issues.append({"code": "empty_track"})

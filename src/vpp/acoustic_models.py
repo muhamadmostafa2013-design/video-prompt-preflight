@@ -43,9 +43,32 @@ def _local_model(model_dir):
 def native_boundary(value):
     """Convert real numeric scalars at the model boundary; never shift a timestamp."""
     if isinstance(value, Real) and not isinstance(value, bool):
-        result = float(value)
+        try:
+            result = float(value)
+        except (OverflowError, ValueError, TypeError):
+            return None
         return result if _number(result) else None
     return None
+
+
+def normalize_model_words(words):
+    """Normalize only numeric model scalars at the inference boundary.
+
+    Preserve word order and lexical content. Never infer, clip, interpolate or
+    repair a timestamp. Invalid/missing numbers stay missing for audit.
+    """
+    if not isinstance(words, list) or len(words) > 2000:
+        raise ValueError("Expected at most 2000 model word records.")
+    result = []
+    for row in words:
+        if not isinstance(row, dict) or not isinstance(row.get("word"), str):
+            raise ValueError("Malformed model word record.")
+        item = dict(row)
+        for key in ("start", "end", "score", "asr_probability"):
+            if key in item or key in ("start", "end"):
+                item[key] = native_boundary(item.get(key))
+        result.append(item)
+    return result
 
 
 def ctc_timing_issues(words, duration):

@@ -43,3 +43,37 @@ def test_quiet_interval_on_real_decoded_pcm(tmp_path):
     report = vocal_energy(audio)
     assert report["quiet_intervals"][0] == [0, 1]
     assert report["duration_seconds"] == pytest.approx(2)
+
+
+def test_model_scalar_normalization_keeps_real_faults_and_missing_scores():
+    from vpp.acoustic_models import normalize_model_words
+
+    class ModelScalar(float):
+        pass
+
+    source = [{"word": "eins", "start": ModelScalar(0), "end": ModelScalar(.5), "score": ModelScalar(.8)},
+              {"word": "zwei", "start": ModelScalar(.6), "end": ModelScalar(1), "score": ModelScalar(.2)},
+              {"word": "drei", "start": ModelScalar(1.1), "end": ModelScalar(1.5)},
+              {"word": "vier", "start": ModelScalar(1.6), "end": ModelScalar(2.01), "score": .9}]
+    words = normalize_model_words(source)
+    assert type(words[0]["start"]) is float
+    assert type(source[0]["start"]) is ModelScalar
+    assert words[-1]["end"] == 2.01
+    result = inspect_track(words, 2, reference="eins zwei drei vier", require_alignment_score=True)
+    assert result["decision"] == "blocked"
+    assert result["issues"] == [{"index": 2, "code": "low_or_invalid_alignment_score"},
+                               {"index": 3, "code": "missing_alignment_score"},
+                               {"index": 4, "code": "invalid_or_out_of_range_boundary"}]
+    assert not result["publication_approved"]
+
+
+def test_model_numbers_never_fill_missing_values_or_clip_boundaries():
+    from vpp.acoustic_models import normalize_model_words
+
+    rows = normalize_model_words([{"word": "eins", "start": True, "end": float("nan"),
+                                   "score": "0.9"},
+                                  {"word": "zwei", "start": -0.01, "end": 4.001, "score": .8},
+                                  {"word": "drei", "start": 10**400}])
+    assert rows[0] == {"word": "eins", "start": None, "end": None, "score": None}
+    assert rows[1]["start"] == -.01 and rows[1]["end"] == 4.001
+    assert rows[2]["start"] is None and rows[2]["end"] is None
