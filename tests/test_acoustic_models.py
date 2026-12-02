@@ -30,3 +30,32 @@ def test_model_numeric_scalar_conversion_preserves_value():
     assert native_boundary(True) is None
     assert native_boundary(float("inf")) is None
     assert native_boundary("3.582") is None
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_ctc_binds_evidence_to_audio_before_inference(tmp_path, monkeypatch, changed):
+    import hashlib
+
+    from vpp import acoustic_models as am
+
+    source = tmp_path / "synthetic.wav"
+    source.write_bytes(b"original synthetic audio marker")
+    initial_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+    monkeypatch.setattr(am, "_audio", lambda *_: [0] * 16000)
+    recognizer = object.__new__(am.LocalGermanCTC)
+    recognizer.path = tmp_path / "synthetic-model"
+
+    def inference(*args, **kwargs):
+        if changed:
+            source.write_bytes(b"changed synthetic audio marker")
+        return {"text": "Ein", "chunks": [{"text": "Ein", "timestamp": (0.1, 0.3)}]}
+
+    recognizer.pipe = inference
+    if changed:
+        with pytest.raises(ValueError, match="Source audio changed"):
+            recognizer.transcribe(source)
+    else:
+        result = recognizer.transcribe(source)
+        assert result["audio_sha256"] == initial_hash
+        assert result["timing_valid"]
+        assert result["publication_approved"] is False
