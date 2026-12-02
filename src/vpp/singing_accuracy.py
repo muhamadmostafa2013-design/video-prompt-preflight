@@ -12,10 +12,17 @@ TOPIC_TERMS = ("Port Said", "Ismailia", "Suez", "Semsemeya", "Rotes Meer",
 
 def score_candidate(reference, report, duration, quiet=()):
     expected = _tokens(reference)
+    if not expected:
+        raise ValueError("Reference must contain lexical words.")
     heard = _tokens(report["independent_text"])
     errors, matches = unique_matches(expected, heard)
     words = report["word_segments"]
-    audit = inspect_track(words, duration, quiet, reference=reference)
+    audit = inspect_track(words, duration, quiet, reference=reference,
+                          require_alignment_score=report.get("backend") == "faster-whisper+whisperx-alignment")
+    preserves_text = heard == [token for word in words for token in _tokens(word["word"])]
+    if not preserves_text:
+        audit["issues"].append({"code": "independent_text_alignment_mismatch"})
+        audit["decision"] = "blocked"
     entities = []
     for term in TOPIC_TERMS:
         tokens = _tokens(term)
@@ -36,7 +43,8 @@ def score_candidate(reference, report, duration, quiet=()):
             "reference_words": len(expected), "wer": errors/len(expected),
             "target_under_5_percent": errors/len(expected) < .05,
             "entity_occurrences": entities, "entity_hits": sum(e["exact_unique_match"] for e in entities),
-            "timed_word_count": len(rows), "timing_audit": audit,
+            "timed_word_count": len(rows) if preserves_text else 0,
+            "alignment_preserves_independent_text": preserves_text, "timing_audit": audit,
             "publication_approved": False, "human_listening_verified": False}
 
 

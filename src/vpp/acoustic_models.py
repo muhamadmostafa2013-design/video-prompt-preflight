@@ -62,7 +62,7 @@ def normalize_model_words(words):
     result = []
     for row in words:
         if not isinstance(row, dict) or not isinstance(row.get("word"), str):
-            raise ValueError("Malformed model word record.")
+            raise TypeError("Malformed model word record.")
         item = dict(row)
         for key in ("start", "end", "score", "asr_probability"):
             if key in item or key in ("start", "end"):

@@ -15,6 +15,10 @@ def test_accuracy_does_not_score_replaced_lyrics_as_recognition():
     assert result["wer"] == .5
     assert result["entity_hits"] == 0
     assert not result["target_under_5_percent"]
+    assert not result["alignment_preserves_independent_text"]
+    assert result["timed_word_count"] == 0
+    assert result["timing_audit"]["decision"] == "blocked"
+    assert {"code": "independent_text_alignment_mismatch"} in result["timing_audit"]["issues"]
     assert not result["publication_approved"]
 
 
@@ -32,3 +36,15 @@ def test_missing_repeated_word_not_given_a_guessed_boundary():
     b = candidate("Suez", [row("Suez", 2, 3)])
     result = compare_boundaries(a, b, 4, "Suez Suez")
     assert result["matched_words"] == 0
+
+
+
+def test_missing_whisperx_score_does_not_earn_a_clean_timing_audit():
+    data = candidate("Suez", [{"word": "Suez", "start": .1, "end": .5}])
+    data["backend"] = "faster-whisper+whisperx-alignment"
+    result = score_candidate("Suez", data, 1)
+    assert result["wer"] == 0
+    assert result["alignment_preserves_independent_text"]
+    assert result["timing_audit"]["decision"] == "blocked"
+    assert result["timing_audit"]["issues"] == [{"index": 1, "code": "missing_alignment_score"}]
+    assert not result["publication_approved"]
