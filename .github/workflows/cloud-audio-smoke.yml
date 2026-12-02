@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   acoustic:
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/vpp-acoustic-drift-audit-2026-11-26')
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'codex/vpp-acoustic-drift-audit-2026-11-26' || github.head_ref == 'integration/vpp-v0.9'))
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
