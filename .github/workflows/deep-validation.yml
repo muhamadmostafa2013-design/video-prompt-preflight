@@ -54,13 +54,17 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/vpp-runtime"
           python -m venv "$RUNNER_TEMP/vpp-auditor"
+          # Remediate the bootstrap tool findings in the 2026-12-02 audit.
+          for env_dir in "$RUNNER_TEMP/vpp-runtime" "$RUNNER_TEMP/vpp-auditor"; do
+            "$env_dir/bin/python" -m pip install --upgrade "pip==26.2" "setuptools==84.1.0"
+          done
           "$RUNNER_TEMP/vpp-runtime/bin/pip" install '.[media-ocr,media-asr]'
           "$RUNNER_TEMP/vpp-auditor/bin/pip" install pip-audit
           mkdir -p audit-evidence
       - name: Record installed dependency versions and declared licenses
         run: |
           "$RUNNER_TEMP/vpp-runtime/bin/pip" check
-          "$RUNNER_TEMP/vpp-runtime/bin/pip" freeze > audit-evidence/runtime-freeze.txt
+          "$RUNNER_TEMP/vpp-runtime/bin/pip" freeze --all > audit-evidence/runtime-freeze.txt
           "$RUNNER_TEMP/vpp-runtime/bin/python" -c 'import importlib.metadata as m,json; print(json.dumps(sorted([{"name":d.metadata.get("Name"),"version":d.version,"license":d.metadata.get("License"),"license_expression":d.metadata.get("License-Expression"),"license_classifiers":[c for c in d.metadata.get_all("Classifier",[]) if c.startswith("License ::")]} for d in m.distributions()],key=lambda r:r["name"] or ""),indent=2))' > audit-evidence/licenses.json
       - name: Audit installed packages against known vulnerability advisories
         run: |
