@@ -104,6 +104,7 @@ class LocalGermanCTC:
 
     def transcribe(self, audio):
         path = Path(audio).resolve(strict=True)
+        source_hash = _hash(path)
         samples = _audio(path, 300)
         result = self.pipe({"raw": samples, "sampling_rate": 16000},
                            chunk_length_s=15, stride_length_s=2, return_timestamps="word")
@@ -113,8 +114,10 @@ class LocalGermanCTC:
             words.append({"word": item["text"].strip(), "start": native_boundary(start), "end": native_boundary(end)})
         duration = len(samples)/16000
         issues = ctc_timing_issues(words, duration)
+        if _hash(path) != source_hash:
+            raise ValueError("Source audio changed during CTC inference.")
         return {"backend": "wav2vec2-ctc", "family": "wav2vec2",
-                "model": self.path.name, "audio_sha256": _hash(path),
+                "model": self.path.name, "audio_sha256": source_hash,
                 "text": result["text"], "words": words,
                 "source_duration_seconds": duration, "timing_valid": not issues,
                 "timing_issues": issues,
@@ -147,6 +150,7 @@ def phoneme_evidence(audio, model_dir):
     import torch
 
     path = Path(audio).resolve(strict=True)
+    source_hash = _hash(path)
     model_path, extractor, model = _local_model(model_dir)
     tokenizer = json.loads((model_path / "tokenizer_config.json").read_text(encoding="utf-8"))
     if tokenizer.get("tokenizer_class") != "Wav2Vec2PhonemeCTCTokenizer":
@@ -157,8 +161,10 @@ def phoneme_evidence(audio, model_dir):
     with torch.inference_mode():
         ids = model(**inputs).logits.argmax(-1)[0].tolist()
     phones = collapse_phones(ids, vocab, model.config.pad_token_id)
+    if _hash(path) != source_hash:
+        raise ValueError("Source audio changed during phoneme inference.")
     return {"backend": "wav2vec2-phoneme", "family": "wav2vec2",
-            "model": model_path.name, "audio_sha256": _hash(path),
+            "model": model_path.name, "audio_sha256": source_hash,
             "phones": phones, "publication_approved": False,
             "limitations": "Acoustic phone candidates only; no confidence calibration, pronunciation or accent verdict. Use independent phone annotations."}
 
