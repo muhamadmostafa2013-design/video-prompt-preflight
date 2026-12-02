@@ -453,6 +453,8 @@ def build_parser() -> argparse.ArgumentParser:
     register_reference_alignment(sub)
     from .speech_timing_benchmark import register as register_speech_timing_benchmark
     register_speech_timing_benchmark(sub)
+    from .pilot_evidence import register as register_pilot_evidence
+    register_pilot_evidence(sub)
 
     return p
 

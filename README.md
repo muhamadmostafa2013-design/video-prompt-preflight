@@ -308,3 +308,8 @@ See [AI Prompt Director guide](docs/AI_PROMPT_DIRECTOR.md).
 ## Experimental v0.7 quality workflow (development branch)
 
 See [V0.7 intelligence workflow](docs/V07_INTELLIGENCE.md) and [example project manifest](examples/quality_project.json). Use `vpp quality-run project.json -o review-run` after installing local models and completing a source-bound alignment. Multi-family consensus, guarded repair, local semantic/appearance evidence and project dashboard remain review-only. No private media upload or paid calls. Version metadata stays 0.5.4 until an accepted release; do not infer production readiness from this branch.
+
+
+## Pilot evidence (experimental)
+
+Compare paired baseline and VPP-assisted workflow costs with declared independent quality review. Run `vpp pilot-report examples/pilot_evidence_synthetic.json --html pilot-demo.html`. This local, review-only report does not authenticate evidence or certify savings. See [pilot protocol](docs/PILOT_EVIDENCE.md). Never commit customer manifests or reports.
