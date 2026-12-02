@@ -150,13 +150,36 @@ button:disabled { box-shadow:none!important; }
  .director-page main#workspace { display:grid; grid-template-columns:minmax(0,7fr) minmax(0,5fr); gap:16px; align-items:start; }
  .director-page main#workspace > * { grid-column:1/-1; min-width:0; margin-top:0; }
  .director-page main#workspace > .section-nav { margin-bottom:0; }
- .director-page #prompt-work { grid-column:1; grid-row:3/span 2; align-self:stretch; display:flex; flex-direction:column; }
+ .director-page main#workspace > #prompt-work { grid-column:1; grid-row:3/span 2; align-self:stretch; display:flex; flex-direction:column; }
  .director-page #promptInput { flex:1; min-height:320px; }
- .director-page #verdict-work { grid-column:2; grid-row:3; }
- .director-page #compiled-work { grid-column:2; grid-row:4; }
+ .director-page main#workspace > #verdict-work { grid-column:2; grid-row:3; }
+ .director-page main#workspace > #compiled-work { grid-column:2; grid-row:4; }
  .director-page #compiledOutput { min-height:150px; max-height:310px; }
  .director-page footer { margin-top:12px!important; }
 }
 @media(max-width:900px) { .depth-hero { grid-template-columns:minmax(0,1.4fr) minmax(0,.8fr); gap:12px; } }
 @media(max-width:640px) { .depth-hero { grid-template-columns:minmax(0,1fr); gap:10px; } .depth-art { max-height:132px; overflow:hidden; } .depth-art svg { width:auto; height:132px; max-width:100%; } .hero .toolbar label { min-width:0; } .hero .toolbar select { width:100%; } .quality-page .inputs { min-width:0; } }
 @media(forced-colors:active) { .depth-art { display:none; } .depth-hero { display:block; } .brand-mark,.step-number { border:1px solid CanvasText; } .studio-nav a[aria-current="page"],.quality-page .cue[aria-current="true"] { border:2px solid Highlight; } }
+
+/* Visual QA: reduce decoration above the fold and keep interactive work unobstructed. */
+.depth-hero { padding:clamp(20px,2.5vw,30px); gap:24px; }
+.depth-art svg { max-width:340px; }
+.depth-hero h1 { font-size:clamp(30px,3.5vw,48px); }
+.quality-page .depth-hero h1 { font-size:clamp(30px,3.2vw,44px); }
+.hero .toolbar { gap:8px; }
+.quality-page .depth-hero .depth-art svg { max-width:300px; }
+@media(min-width:1100px) {
+  .director-page main#workspace > #prompt-work { min-height:0; }
+  .director-page #promptInput { width:100%; min-height:270px; }
+  .director-page #prompt-work .actions { flex-shrink:0; }
+}
+@media(max-width:640px) {
+  .depth-hero { gap:8px; padding:18px; }
+  .depth-hero h1 { font-size:clamp(29px,7.5vw,36px); margin-block:9px; }
+  .depth-hero .depth-art { display:none; }
+  .hero p,.quality-heading p { font-size:14px; line-height:1.5; margin-block:7px; }
+  .hero .toolbar { margin-top:12px; }
+  .hero .toolbar label { gap:6px; }
+  .hero .eyebrow { gap:8px; }
+  .section-nav { margin-top:12px; }
+}
