@@ -11,7 +11,7 @@ permissions:
   contents: read
 jobs:
   compatibility:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'design/vpp-v0.9.2-interface-polish'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'design/vpp-v0.9.2-interface-polish' || github.head_ref == 'qa/vpp-v0.9.2-enterprise-ui-audit')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:

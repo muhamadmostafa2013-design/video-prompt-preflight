@@ -93,3 +93,31 @@ test("keyboard and touch sized controls remain available in reduced motion",asyn
   await page.locator("#analyzeBtn").click();
   await expect(page.locator("#status")).toContainText("LOCAL CHECK PASSED");
 });
+
+
+test("accessible names and keyboard scrolling preserve visible labels",async({page})=>{
+  await page.goto("/");
+  await expect(page.locator(".studio-brand")).toHaveAccessibleName(/VPP\s+Studio\s+Video production intelligence/i);
+  await expect(page.getByRole("group",{name:"Director review findings"})).toBeVisible();
+  await expect(page.getByRole("group",{name:"Music preflight findings"})).toBeVisible();
+  await page.locator("details.advanced > summary").click();
+  for(const [id,label] of [["compiledOutput","Final cut prompt"],["musicQaPrompt","Music generator prompt"],["sceneOutput","Scene diagnostics"]]){
+    const region=page.getByRole("region",{name:label,exact:true});
+    await expect(region).toHaveAttribute("id",id);
+    await expect(region).toHaveAttribute("tabindex","0");
+    await region.focus();
+    await expect(region).toBeFocused();
+  }
+  // Synthetic long output verifies that a keyboard user can scroll the
+  // existing bounded result region without needing a pointer.
+  const result=page.locator("#compiledOutput");
+  await result.evaluate(e=>{e.textContent=Array.from({length:120},(_,i)=>"Review line "+i).join("\n");});
+  await result.focus();
+  expect(await result.evaluate(e=>e.scrollHeight>e.clientHeight)).toBe(true);
+  await page.keyboard.press("PageDown");
+  await expect.poll(()=>result.evaluate(e=>e.scrollTop)).toBeGreaterThan(0);
+  await page.goto("/quality-studio.html");
+  await expect(page.locator(".studio-brand")).toHaveAccessibleName(/VPP\s+Studio\s+Video production intelligence/i);
+  await expect(page.getByRole("group",{name:"Current draft captions"})).toHaveCount(1);
+  await expect(page.locator("#caption")).toHaveAttribute("dir","auto");
+});
