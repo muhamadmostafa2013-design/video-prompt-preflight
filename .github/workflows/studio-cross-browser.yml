@@ -1,0 +1,50 @@
+name: studio-cross-browser
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'web/**'
+      - 'tests/**'
+      - '.github/workflows/studio-cross-browser.yml'
+      - 'package.json'
+permissions:
+  contents: read
+jobs:
+  compatibility:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'design/vpp-v0.9.2-interface-polish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit, msedge]
+    env:
+      VPP_COMPAT_BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned browser test dependency
+        run: npm install --no-audit --no-fund
+      - name: Install browser engine and system dependencies
+        run: npx playwright install --with-deps "$VPP_COMPAT_BROWSER"
+      - name: Generate non-customer video fixtures
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          ffmpeg -v error -y -f lavfi -i color=c=blue:s=320x180:r=15:d=2 -c:v libvpx -b:v 300k -an tests/compat.webm
+          ffmpeg -v error -y -f lavfi -i color=c=blue:s=320x180:r=15:d=2 -c:v libx264 -profile:v baseline -level 3.0 -pix_fmt yuv420p -movflags +faststart -an tests/compat.mp4
+      - name: Run independent compatibility checks
+        run: npx playwright test --config tests/playwright.compat.config.cjs
+      - name: Keep browser screenshots, codec and regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-compat-${{ matrix.browser }}
+          path: compat-results/
+          if-no-files-found: warn
+          retention-days: 14
