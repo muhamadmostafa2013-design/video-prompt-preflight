@@ -33,6 +33,8 @@ def main():
     parser.add_argument("--models", required=True)
     parser.add_argument("--accuracy", action="store_true", help="Compare free and vocabulary-biased recognition")
     parser.add_argument("--benchmark", action="store_true", help="Large-v3 and alternate CTC comparison")
+    parser.add_argument("--vad-ablation", action="store_true",
+                        help="Run separate no-VAD diagnostics on an authorized recording; no automatic selection")
     parser.add_argument("--audio", help="Authorized local recording, never downloaded from an arbitrary URL")
     parser.add_argument("--lyrics", help="Confirmed full sung text for the recording")
     parser.add_argument("--phoneme-model", help="Local Wav2Vec2 phoneme model directory")
@@ -41,6 +43,8 @@ def main():
     args = parser.parse_args()
     if args.accuracy and (not args.audio or not args.benchmark):
         parser.error("--accuracy requires --audio, --lyrics and --benchmark")
+    if args.vad_ablation and not args.audio:
+        parser.error("--vad-ablation requires an authorized recording and lyrics")
     phone_inputs = (args.phoneme_model, args.phoneme_audio, args.phoneme_reference)
     if any(phone_inputs) and not all(phone_inputs):
         parser.error("Provide all three phoneme inputs together")
@@ -148,7 +152,7 @@ def main():
 
     candidates = {}
 
-    def whisper(audio, label, *, hotwords=None, beam_size=5):
+    def whisper(audio, label, *, hotwords=None, beam_size=5, vad_enabled=True):
         folder = out / f"whisperx-{label}"
         target = folder / f"{audio.stem}.json"
         command = [sys.executable, str(Path(__file__).with_name("cloud_recognize.py")),
@@ -156,6 +160,8 @@ def main():
                    "--output", str(target), "--beam-size", str(beam_size)]
         if hotwords:
             command += ["--hotwords", hotwords]
+        if not vad_enabled:
+            command.append("--no-vad")
         run(command, out / f"whisperx-{label}.log")
         data = json.loads(target.read_text(encoding="utf-8"))
         words = data.get("word_segments", [])
@@ -192,6 +198,9 @@ def main():
         stage("ctc", lambda: ctc(source, 0, "original"))
         if separated:
             stage("whisper_original", lambda: whisper(source, "original"))
+            if args.vad_ablation:
+                stage("vad_disabled_original", lambda: whisper(source, "original-no-vad", vad_enabled=False))
+                stage("vad_disabled_vocals", lambda: whisper(vocals, "vocals-no-vad", vad_enabled=False))
         if args.benchmark and separated:
             stage("reference_align", lambda: reference_align(vocals, lyrics))
             if args.accuracy:
@@ -218,6 +227,8 @@ def main():
                      "ctc_1_vocals", "ctc_1_original")
     if args.accuracy:
         required += ("biased_original", "biased_vocals", "timing_comparison")
+    if args.vad_ablation:
+        required += ("vad_disabled_original", "vad_disabled_vocals")
     if all(phone_inputs):
         required += ("phoneme_review",)
     return 0 if all(report["stages"].get(name, {}).get("status") == "completed"
