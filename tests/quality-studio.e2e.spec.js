@@ -2,7 +2,7 @@ const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const {parse, serialize, tracks, active, draftIssues, candidateDelta, waveformEvidence} = require("../web/quality-studio.js");
+const {parse, serialize, tracks, visual, active, draftIssues, candidateDelta, waveformEvidence} = require("../web/quality-studio.js");
 const videoPath=path.join(__dirname,"e2e.webm");
 const srt="1\n00:00:00,100 --> 00:00:00,700\nEin Nomen\nاسم\n\n2\n00:00:00,800 --> 00:00:01,500\nein Verb\nفعل\n";
 const sha=x=>crypto.createHash("sha256").update(x).digest("hex");
@@ -12,7 +12,7 @@ function report(videoHash,srtHash){
     cue_drift:[{cue:1,status:"drift_candidate",onset_error_ms:-200,acoustic_start_ms:300,acoustic_end_ms:600},
       {cue:2,status:"within_tolerance",onset_error_ms:0}],
     rows:[{cue:1,expected:"Ein",heard_candidate:"ein",start:.3,end:.4,status:"candidate_match"}]
-  }},rendered_caption_ocr:{status:"completed",evidence:{video_sha256:videoHash,
+  }},rendered_caption_ocr:{status:"completed",evidence:{video_sha256:videoHash,reference_srt_sha256:srtHash,
     rows:[{seconds:.4,expected:"Ein Nomen"}]}}}};
 }
 test("pure subtitle and evidence guards",()=>{
@@ -199,4 +199,14 @@ test("hash-bound waveform display and pointer seek",async({page})=>{
   await page.locator("#reportFile").setInputFiles({name:"wrong.json",mimeType:"application/json",
     buffer:Buffer.from(JSON.stringify(r))});
   await expect(page.locator("#waveStatus")).toContainText("No source-bound");
+});
+
+
+test("rendered caption evidence requires both original hashes",()=>{
+  const evidence=report("video","captions");
+  expect(visual(evidence,"video","captions")).toHaveLength(1);
+  expect(visual(evidence,"video","different")).toHaveLength(0);
+  expect(visual(evidence,"different","captions")).toHaveLength(0);
+  delete evidence.stages.rendered_caption_ocr.evidence.reference_srt_sha256;
+  expect(visual(evidence,"video","captions")).toHaveLength(0);
 });

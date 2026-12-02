@@ -70,6 +70,9 @@ def test_real_encoded_caption_ocr(tmp_path):
     assert "possible_residual_text_outside_panel" in codes
     assert "possible_incomplete_target_phrase" in codes
     assert result["decision"] == "needs_review"
+    from vpp.song_alignment import _hash
+    assert result["video_sha256"] == _hash(video)
+    assert result["reference_srt_sha256"] == _hash(srt)
 
 
 @pytest.mark.parametrize("expected,observed", [("einen Termin vereinbaren", "einen termin vereinbaren"),
@@ -105,3 +108,33 @@ def test_clean_source_sampling_does_not_depend_on_old_caption_timing():
     assert len(points) == 31
     assert all(text == "" for _, text in points)
     assert points[-1][0] > 60
+
+
+@pytest.mark.parametrize("changed", ["video", "srt"])
+def test_ocr_rejects_changed_sources(tmp_path, monkeypatch, changed):
+    import json
+
+    video = tmp_path / "source.mp4"
+    video.write_bytes(b"fixture")
+    srt = tmp_path / "source.srt"
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nEin Wort\n", encoding="utf-8")
+
+    def runner(command, **kwargs):
+        if command[0] == "ffprobe":
+            return json.dumps({"streams": [{"width": 720, "height": 480}],
+                               "format": {"duration": "1"}}).encode()
+        if command[0] == "ffmpeg":
+            return b"fixture frame"
+        raise AssertionError("Unexpected subprocess")
+
+    def ocr(image, language, confidence):
+        if changed == "video":
+            video.write_bytes(b"changed fixture")
+        else:
+            srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nAnderes Wort\n", encoding="utf-8")
+        return "Ein Wort", 0
+
+    monkeypatch.setattr("vpp.caption_image_qa._run", runner)
+    monkeypatch.setattr("vpp.caption_image_qa._ocr", ocr)
+    with pytest.raises(ValueError, match="changed during OCR"):
+        scan_caption_images(video, srt, samples_per_cue=1)

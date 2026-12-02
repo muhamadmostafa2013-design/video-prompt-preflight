@@ -155,6 +155,9 @@ def scan_caption_images(video, srt=None, *, targets=None, mode="rendered",
     if not _number(min_confidence) or not 0 <= min_confidence <= 100:
         raise ValueError("Invalid OCR confidence.")
     path = Path(video).resolve(strict=True)
+    video_hash = _hash(path)
+    srt_path = Path(srt).resolve(strict=True) if srt else None
+    srt_hash = _hash(srt_path) if srt_path else None
     data = json.loads(_run(["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
                             "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration",
                             "-of", "json", str(path)]))
@@ -164,7 +167,7 @@ def scan_caption_images(video, srt=None, *, targets=None, mode="rendered",
         raise ValueError("Unsupported duration.")
     if mode == "rendered" and srt is None:
         raise ValueError("Expected SRT required for rendered caption check.")
-    captions = parse_srt(Path(srt).read_text(encoding="utf-8-sig")) if srt else []
+    captions = parse_srt(srt_path.read_text(encoding="utf-8-sig")) if srt_path else []
     points = caption_sample_points(captions if mode == "rendered" else [], duration,
                                    samples_per_cue, bilingual="ara" in language)
     if not points or len(points) > max_samples:
@@ -204,8 +207,11 @@ def scan_caption_images(video, srt=None, *, targets=None, mode="rendered",
             row["issues"].append({"code": "low_confidence_ocr", "count": uncertain})
         rows.append({"seconds": round(seconds, 6), "expected": expected,
                      "observed_regions": observed, **row})
+    if _hash(path) != video_hash or (srt_path and _hash(srt_path) != srt_hash):
+        raise ValueError("Video or reference subtitles changed during OCR review.")
     return {"decision": "needs_review" if any(r["issues"] for r in rows) else "sample_consistent",
-            "video_sha256": _hash(path), "mode": mode, "language": language,
+            "video_sha256": video_hash, "reference_srt_sha256": srt_hash,
+            "mode": mode, "language": language,
             "samples": len(rows), "rows": rows, "sampling_max_step_seconds": 2,
             "publication_approved": False,
             "limitations": "Sampled OCR of declared lower panel and adjacent strips; not full-frame/all-frame text absence. Arabic not checked unless selected."}

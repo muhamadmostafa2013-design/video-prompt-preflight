@@ -89,10 +89,14 @@ const Studio = (() => {
     return candidates.filter(([,e])=>e?.audio_sha256===videoHash&&e.reference_srt_sha256===srtHash&&validTrack(e))
       .map(([key,e])=>({key,e}));
   }
-  function visual(report,videoHash) {
+  function visual(report,videoHash,srtHash) {
     if (!videoHash) return [];
-    return Object.entries(report?.stages||{}).filter(([,v])=>v?.status==="completed"&&v.evidence?.video_sha256===videoHash)
-      .map(([key,v])=>({key,evidence:v.evidence}));
+    return Object.entries(report?.stages||{}).filter(([key,v])=>{
+      if(v?.status!=="completed"||v.evidence?.video_sha256!==videoHash)return false;
+      if(key==="rendered_caption_ocr"||v.evidence.mode==="rendered")
+        return !!srtHash&&v.evidence.reference_srt_sha256===srtHash;
+      return true;
+    }).map(([key,v])=>({key,evidence:v.evidence}));
   }
   function waveformEvidence(report,videoHash,durationMs) {
     const stage=report?.stages?.waveform;
@@ -195,7 +199,7 @@ if (typeof document!=="undefined") {
     for(const t of available){const o=document.createElement("option");o.value=t.key;o.textContent=t.key+" · "+(Studio.scalar(t.e.model)?String(t.e.model):"model not declared");$("track").appendChild(o);}
     if(available.length)$("track").value=available[0].key;
     $("visual").replaceChildren();
-    const evidence=Studio.visual(report,videoHash);
+    const evidence=Studio.visual(report,videoHash,srtHash);
     for(const stage of evidence){
       const h=document.createElement("h3");h.textContent=stage.key;$("visual").appendChild(h);
       const pre=document.createElement("pre");pre.textContent=JSON.stringify(stage.evidence,null,2).slice(0,50000);$("visual").appendChild(pre);
