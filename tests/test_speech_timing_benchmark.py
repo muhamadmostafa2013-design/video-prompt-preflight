@@ -75,3 +75,32 @@ def test_cli_emits_aggregate_only_and_stays_review_only(bundle, tmp_path, monkey
     output = capsys.readouterr().out
     assert json.loads(output)["decision"] == "review_only"
     assert not any(value in output for value in ("fixture.wav", "lerne", _hash(audio)))
+
+
+def test_mismatched_declared_duration_refuses_score(bundle):
+    audio, reference, evidence = bundle
+    with pytest.raises(ValueError, match="durations differ"):
+        score(audio, {**reference, "source_duration_seconds": 5}, evidence)
+
+
+def test_real_wav_duration_guard(tmp_path):
+    import shutil
+    import wave
+
+    if not shutil.which("ffprobe"):
+        pytest.skip("ffprobe required for real media duration guard")
+    audio = tmp_path / "real.wav"
+    with wave.open(str(audio), "wb") as stream:
+        stream.setnchannels(1)
+        stream.setsampwidth(2)
+        stream.setframerate(16000)
+        stream.writeframes(b"\x00\x00" * 64000)
+    source = {"audio_sha256": _hash(audio), "source_duration_seconds": 4}
+    reference = {**source, "schema": REFERENCE_SCHEMA, "words": [row("ich", .2, .4)]}
+    evidence = {**source, "words": [row("ich", .2, .4)]}
+    result = score(audio, reference, evidence, verify_media_duration=True)
+    assert result["duration_basis"] == "ffprobe_metadata"
+    assert result["wer"] == 0
+    reference["source_duration_seconds"] = evidence["source_duration_seconds"] = 5
+    with pytest.raises(ValueError, match="Probed audio"):
+        score(audio, reference, evidence, verify_media_duration=True)

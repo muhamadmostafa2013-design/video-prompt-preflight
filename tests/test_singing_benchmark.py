@@ -55,3 +55,14 @@ def test_paired_summary_complete_and_reference_consistency():
     rows[0]["demucs_whisperx"] = {**score, "reference_words": 2}
     with pytest.raises(ValueError, match="same nonempty reference"):
         paired_summary(rows, ["a"])
+
+
+def test_ambiguous_repeated_lyrics_do_not_earn_timing_credit():
+    ref = [{"word": "ein", "start": 1}, {"word": "ein", "start": 3}]
+    pred = [{"word": "ein", "start": 3}]
+    report = onset_benchmark(ref, pred, 4)
+    assert report["wer"] == .5
+    assert report["ambiguous_reference_words"] == 2
+    assert report["matched_words"] == 0
+    assert report["all_word_coverage_200ms"] == 0
+    assert report["matched_onset_mae_ms"] is None

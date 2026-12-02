@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import math
-from array import array
 
+from .acoustic_review import unique_matches
 from .song_alignment import _number, _tokens
 
 
@@ -42,42 +42,32 @@ def onset_benchmark(reference, prediction, duration):
             pred.append((token, onset if valid and len(tokens) == 1 else None))
     if len(pred) > 2000:
         raise ValueError("Too many normalized prediction words.")
-    # Unit-cost Levenshtein DP. Text-only alignment, never optimized by timestamps.
+    # Only matches shared by every optimal lexical path may earn timing credit.
     n, m = len(ref), len(pred)
-    dp = [array("H", range(m+1))]
-    for i in range(1, n+1):
-        row = array("H", [i])
-        for j in range(1, m+1):
-            row.append(min(row[j-1]+1, dp[-1][j]+1,
-                           dp[-1][j-1]+(ref[i-1][0] != pred[j-1][0])))
-        dp.append(row)
-    i, j = n, m
-    matched = 0
+    word_errors, matches = unique_matches([word for word, _ in ref], [word for word, _ in pred])
+    matched = ambiguous = 0
     errors = []
-    while i or j:
-        if i and j and dp[i][j] == dp[i-1][j-1]+(ref[i-1][0] != pred[j-1][0]):
-            if ref[i-1][0] == pred[j-1][0]:
-                matched += 1
-                if pred[j-1][1] is not None:
-                    errors.append(abs(round((ref[i-1][1]-pred[j-1][1])*1000, 6)))
-            i -= 1
-            j -= 1
-        elif i and dp[i][j] == dp[i-1][j]+1:
-            i -= 1
-        else:
-            j -= 1
+    for (_, onset), match in zip(ref, matches):
+        index = match["unique"]
+        if index is None:
+            ambiguous += bool(match["candidates"])
+            continue
+        matched += 1
+        if pred[index][1] is not None:
+            errors.append(abs(round((onset - pred[index][1]) * 1000, 6)))
     errors.sort()
     hits100 = sum(e <= 100 for e in errors)
     hits200 = sum(e <= 200 for e in errors)
-    return {"reference_words": n, "predicted_words": m, "word_errors": dp[n][m],
-            "wer": dp[n][m]/n, "matched_words": matched, "timed_matches": len(errors),
+    return {"reference_words": n, "predicted_words": m, "word_errors": word_errors,
+            "wer": word_errors/n, "matched_words": matched, "timed_matches": len(errors),
+            "ambiguous_reference_words": ambiguous,
             "invalid_prediction_records": invalid, "within_100ms": hits100,
             "within_200ms": hits200, "all_word_coverage_100ms": hits100/n,
             "all_word_coverage_200ms": hits200/n,
             "matched_onset_mae_ms": sum(errors)/len(errors) if errors else None,
             "matched_onset_p95_ms": errors[math.ceil(.95*len(errors))-1] if errors else None,
             "publication_approved": False,
-            "limitations": "Onsets only; repeated lyrics can make text-only edit alignment ambiguous. Matched-word error is conditional; all-word coverage penalizes missing words."}
+            "limitations": "Onsets only; ambiguous lexical matches receive no timing credit. Matched-word error is conditional; all-word coverage penalizes missing words."}
 
 
 PAIRED_METHODS = ("raw_whisper", "demucs_whisper", "demucs_whisperx")

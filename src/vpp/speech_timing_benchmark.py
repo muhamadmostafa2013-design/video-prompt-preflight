@@ -43,18 +43,40 @@ def _summary(errors):
             "p95_ms": errors[math.ceil(.95 * len(errors)) - 1] if errors else None}
 
 
-def score(audio, reference, evidence):
+def score(audio, reference, evidence, *, verify_media_duration=False):
     """Return aggregate-only metrics; timing never influences lexical matches."""
     if not isinstance(reference, dict) or reference.get("schema") != REFERENCE_SCHEMA:
         raise ValueError("Expected independent word annotations, not subtitles or ASR output.")
     if not isinstance(evidence, dict):
         raise TypeError("Expected one local ASR evidence object.")
-    digest = _hash(Path(audio))
+    audio = Path(audio).resolve(strict=True)
+    digest = _hash(audio)
     if any(row.get("audio_sha256") != digest for row in (reference, evidence)):
         raise ValueError("The audio, annotations and ASR evidence must match the same source hash.")
     duration = evidence.get("source_duration_seconds", evidence.get("duration"))
     if not _number(duration) or not 0 < duration <= 1800:
         raise ValueError("Missing or invalid ASR source duration.")
+    reference_duration = reference.get("source_duration_seconds")
+    if reference_duration is not None and (
+        not _number(reference_duration) or not 0 < reference_duration <= 1800
+        or abs(reference_duration - duration) > .05
+    ):
+        raise ValueError("Reference and evidence durations differ.")
+    if verify_media_duration:
+        from .quality_engine import _one_stream, _probe
+
+        media = _probe(audio)
+        stream = _one_stream(media, "audio")
+        media_duration = stream.get("duration")
+        if media_duration in (None, "N/A") and len(media["streams"]) == 1:
+            media_duration = media.get("format", {}).get("duration")
+        try:
+            actual = float(media_duration)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Missing independently probed audio duration.") from exc
+        if not _number(actual) or not 0 < actual <= 1800 or abs(actual - duration) > .05:
+            raise ValueError("Probed audio and evidence durations differ.")
+        duration = min(duration, actual)
     expected, _ = _word_rows(reference.get("words"), duration, reference=True)
     observed, invalid = _word_rows(evidence.get("words"), duration, reference=False)
     errors, matches = unique_matches([row[0] for row in expected], [row[0] for row in observed])
@@ -74,9 +96,12 @@ def score(audio, reference, evidence):
         onset_errors.append(round(abs(start - ref_start) * 1000, 6))
         offset_errors.append(round(abs(end - ref_end) * 1000, 6))
 
+    if _hash(audio) != digest:
+        raise ValueError("Audio changed during benchmark.")
     n = len(expected)
     return {"schema": "vpp-speech-timing-benchmark-1", "reference_words": n,
             "observed_words": len(observed), "word_errors": errors, "wer": errors / n,
+            "duration_basis": "ffprobe_metadata" if verify_media_duration else "declared_evidence",
             "timed_unique_matches": len(onset_errors), "ambiguous_reference_words": ambiguous,
             "unmatched_reference_words": unmatched, "invalid_timing_reference_words": invalid_matches,
             "invalid_prediction_records": invalid,
@@ -90,7 +115,8 @@ def score(audio, reference, evidence):
 
 
 def _command(args):
-    report = score(args.audio, _read_json(args.reference), _read_json(args.evidence))
+    report = score(args.audio, _read_json(args.reference), _read_json(args.evidence),
+                   verify_media_duration=args.verify_media_duration)
     print(json.dumps(report, indent=2, allow_nan=False))
     return 3
 
@@ -100,4 +126,6 @@ def register(sub):
     parser.add_argument("--audio", required=True)
     parser.add_argument("--reference", required=True)
     parser.add_argument("--evidence", required=True)
+    parser.add_argument("--verify-media-duration", action="store_true",
+                        help="Check local audio stream duration with ffprobe metadata")
     parser.set_defaults(func=_command)
