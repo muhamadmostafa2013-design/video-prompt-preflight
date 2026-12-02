@@ -26,6 +26,14 @@ jobs:
           ffmpeg -hide_banner -loglevel error -y -f lavfi -i color=c=blue:s=320x180:r=15:d=2 -t 2 -c:v libvpx -b:v 300k -an tests/e2e.webm
       - name: Execute real browser E2E
         run: npm run test:e2e
+      - name: Retain synthetic design previews
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-design-previews
+          path: test-results/design-previews/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Upload browser screenshots and traces on failure
         if: failure()
         uses: actions/upload-artifact@v4

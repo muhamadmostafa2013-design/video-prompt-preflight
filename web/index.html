@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
-  <meta name="theme-color" content="#07070a" />
+  <meta name="theme-color" content="#0c111b" />
   <title>Video Prompt Preflight · Director's Room</title>
   <meta name="description" content="A funny cinematic, local-first preflight and output-QA studio for AI video prompts." />
   <style>
@@ -25,15 +25,16 @@
     @media(max-width:760px){.toolbar{align-items:stretch}.toolbar label{width:100%;justify-content:space-between}.toolbar select{flex:1}.toolbar .pill{width:100%;justify-content:center}.actions button,.actions .file-pick{flex:1 1 100%}.advanced-grid{grid-template-columns:1fr}.metrics{grid-template-columns:1fr 1fr}.memory-row{grid-template-columns:1fr}.hero{padding:23px 18px;border-radius:21px}.card{padding:15px;border-radius:20px}textarea{min-height:260px}h1{font-size:45px}.frame-strip{grid-template-columns:repeat(8,88px)}.text-check-row{align-items:flex-start}.qa-choice{width:46px}}
     @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;scroll-behavior:auto!important}}
   </style>
+  <link rel="stylesheet" href="studio-design.css">
 </head>
-<body>
-<main>
-  <div class="filmstrip" aria-hidden="true"></div>
+<body class="director-page">
+<a class="skip-link" href="#workspace">Skip to workspace</a><header class="studio-top"><div class="studio-top-inner"><a class="studio-brand" href="index.html" aria-label="VPP Studio home"><span class="brand-mark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M3 5.5 10 19 21 5.5M10 5.5 14 13" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>VPP<span class="brand-light"> Studio</span><small>Video production intelligence</small></span></a><nav class="studio-nav" aria-label="Main workspaces"><a href="index.html" aria-current="page">Director's Room</a><a href="quality-studio.html">Quality Studio</a></nav><span class="local-label"><span aria-hidden="true"></span> Local-first</span></div></header>
+<main id="workspace" tabindex="-1">
   <header class="hero">
-    <div class="eyebrow"><span class="badge hot">🎬 NOW SCREENING · v0.5.4</span><span class="badge">open source</span><span class="badge">local-first</span><span class="badge">📜 evidence constitution</span></div>
-    <h1>Fix the prompt <span class="gold">before ACTION!</span></h1>
+    <div class="eyebrow"><span class="overline">01 / PRODUCTION WORKSPACE</span><span class="badge">Development build</span></div>
+    <h1>Produce with <span class="gold">confidence.</span></h1>
     <p>Paste your AI-video prompt. VPP catches timing fights, instruction clashes and risky exact-text tricks before you spend a generation.</p>
-    <p class="joke">Then bring the generated take back for a quick local QA. For optional offline OCR and ASR, see the project CLI. Fewer bloopers, happier director. 🍿</p>
+    <p class="joke">Review the generated video locally. Optional model-backed OCR and ASR are available through the CLI. Human review remains required.</p>
     <div class="toolbar">
       <label>🎥 Generator
         <select id="provider">
@@ -52,32 +53,33 @@
           <option value="midjourney">Midjourney Video</option>
         </select>
       </label>
-      <span class="pill">⚡ Local check · 0 API calls</span>
-      <a class="pill" href="quality-studio.html">Open Quality Studio →</a>
+      <span class="pill">Local check · 0 API calls</span>
+      <a class="pill workspace-link" href="quality-studio.html">Open Quality Studio →</a>
     </div>
   </header>
+  <nav class="section-nav" aria-label="Director workspace sections"><a href="#prompt-work">01 Prompt</a><a href="#verdict-work">02 Review</a><a href="#compiled-work">03 Export</a><a href="#video-work">04 Video QA</a><a href="#directorPanel">05 Education</a><a href="#musicQaPanel">06 Music</a></nav>
 
-  <section class="card">
+  <section class="card" id="prompt-work">
     <div class="section-title"><span class="icon">📝</span><h2>Your scene</h2></div>
     <p id="promptHelp" class="micro">Drop the prompt here. VPP applies the selected generator's rules plus the cross-platform constitution.</p>
     <label for="promptInput">AI video prompt</label><textarea id="promptInput" spellcheck="false" dir="auto" aria-describedby="promptHelp"></textarea>
     <div class="actions"><button class="primary" id="analyzeBtn">Quick Check</button><button class="accent" id="tripleBtn">Director's Cut ×3</button><button class="secondary" id="optimizeBtn">Fix Prompt</button></div>
   </section>
 
-  <section class="card verdict">
+  <section class="card verdict" id="verdict-work">
     <div class="section-title"><span class="icon">🚦</span><h2>Scene Verdict</h2></div>
     <div class="verdict-top"><h2 id="status" role="status" aria-live="polite">Not analyzed</h2></div>
     <p id="summaryLine">Run a check and the director will call it.</p>
   </section>
 
-  <section class="card">
+  <section class="card" id="compiled-work">
     <div class="section-title"><span class="icon">🎞️</span><h2>Final Cut Prompt</h2></div>
     <p class="micro">This is the safer version to copy into your video generator.</p>
     <pre id="compiledOutput">Analyze or verify a prompt.</pre>
     <div class="actions"><button class="secondary" id="copyBtn">Copy & Roll</button></div>
   </section>
 
-  <section class="card">
+  <section class="card" id="video-work">
     <div class="section-title"><span class="icon">👀</span><h2>Check the generated take</h2></div>
     <p class="micro">Already generated it? VPP checks duration and aspect ratio automatically, samples frames locally, then lets you confirm exact text states. The video never leaves your browser.</p>
     <div class="actions"><label class="file-pick" for="videoInput">🎥 Pick generated video</label><input id="videoInput" type="file" accept="video/*" aria-label="Choose a local video file for quality review" /></div>
@@ -177,7 +179,7 @@
   </section>
 
   <details class="advanced">
-    <summary>🎛️ Behind the camera — optional nerdy stuff</summary>
+    <summary>Advanced diagnostics and failure memory</summary>
     <div class="advanced-body">
       <div class="chips"><strong class="pill" id="risk">Risk: —</strong><strong class="pill" id="simulation">Scene Pace: —</strong><strong class="pill" id="confidence">Confidence: —</strong></div>
       <div class="metrics"><div class="metric"><small>Duration</small><strong id="mDuration">—</strong></div><div class="metric"><small>Speech</small><strong id="mSpeech">—</strong></div><div class="metric"><small>Events</small><strong id="mEvents">—</strong></div><div class="metric"><small>Text</small><strong id="mText">—</strong></div><div class="metric"><small>Timeline</small><strong id="mTimeline">—</strong></div></div>
@@ -192,7 +194,7 @@
   </details>
 
   <div class="route"><b>The whole movie:</b> Prompt → Constitution Check → Safer Prompt → Generate → Output QA → Learn from bloopers</div>
-  <footer>Evidence tiers: A = official · B = cross-platform/reproduced · C = community empirical · D = hypothesis. VPP still cannot promise a stochastic model won't discover experimental cinema. 🎭</footer>
+  <footer>Evidence tiers: A = official · B = cross-platform/reproduced · C = community empirical · D = hypothesis. Results remain advisory; no guarantee of generation or publication quality.</footer>
 </main>
 <script src="core.js"></script><script src="triple.js"></script><script src="constitution.js"></script><script src="output-qa.js"></script><script src="ui.js"></script><script src="director.js"></script><script src="music-qa.js"></script>
 </body>
