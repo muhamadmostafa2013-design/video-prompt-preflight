@@ -154,7 +154,9 @@ def read_manifest(path):
 
 def render_report(report):
     """Standalone offline review document; all interpolated values escaped."""
-    esc = lambda value: html.escape(str(value), quote=True)  # noqa: E731
+    def esc(value):
+        return html.escape(str(value), quote=True)
+
     currency = report["currency"]
 
     def money(value):
