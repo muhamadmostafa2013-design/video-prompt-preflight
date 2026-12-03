@@ -72,6 +72,66 @@ def edits(reference, observed):
     return prior[-1]
 
 
+def timing_disagreement(data):
+    """Compare unchanged raw and aligned words, never infer human timing accuracy."""
+    if "raw_segments" not in data:
+        return {"status": "raw_segments_missing", "human_timing_verified": False}
+    segments = data["raw_segments"]
+    if not isinstance(segments, list) or len(segments) > 2000:
+        raise ValueError("Invalid raw segments.")
+    heard = tokens(data["independent_text"])
+    if heard != tokens(" ".join(segment["text"] for segment in segments)):
+        raise ValueError("Independent transcript differs from raw recognition.")
+    raw = [row for segment in segments for row in segment.get("words", [])]
+    aligned = data.get("word_segments", [])
+    if not isinstance(aligned, list) or max(len(raw), len(aligned)) > 2000:
+        raise ValueError("Invalid timing track size.")
+    report = {"status": "not_comparable", "raw_records": len(raw),
+              "aligned_records": len(aligned), "human_timing_verified": False,
+              "publication_approved": False}
+    raw_tokens = [tokens(row["word"]) for row in raw]
+    aligned_tokens = [tokens(row["word"]) for row in aligned]
+    if (not raw_tokens or raw_tokens != aligned_tokens
+            or any(len(row) != 1 for row in raw_tokens)
+            or [row[0] for row in raw_tokens] != heard):
+        report["reason"] = "nonidentical_single_token_rows"
+        return report
+    duration = data.get("source_duration_seconds")
+    if not valid_duration(duration):
+        report["reason"] = "missing_or_invalid_duration"
+        return report
+
+    def geometry(rows):
+        previous_end = 0
+        valid = []
+        issues = {"invalid_interval": 0, "overlap": 0, "long_interval": 0}
+        for row in rows:
+            start, end = row.get("start"), row.get("end")
+            if not (type(start) in (int, float) and type(end) in (int, float)
+                    and 0 <= start < end <= duration):
+                issues["invalid_interval"] += 1
+                valid.append(False)
+                continue
+            overlap, long = start < previous_end, end-start > 3
+            issues["overlap"] += overlap
+            issues["long_interval"] += long
+            valid.append(not overlap and not long)
+            previous_end = max(previous_end, end)
+        return valid, issues
+
+    raw_valid, raw_issues = geometry(raw)
+    aligned_valid, aligned_issues = geometry(aligned)
+    deltas = [round(1000*max(abs(a["start"]-b["start"]), abs(a["end"]-b["end"])), 6)
+              for a, b, av, bv in zip(raw, aligned, raw_valid, aligned_valid) if av and bv]
+    report.update(status="diagnostic_only", raw_geometry_issues=raw_issues,
+                  aligned_geometry_issues=aligned_issues,
+                  geometrically_valid_pairs=len(deltas),
+                  both_boundaries_within_200ms=sum(delta <= 200 for delta in deltas),
+                  max_boundary_disagreement_ms=max(deltas, default=None),
+                  limitations="Geometry and raw-versus-aligned agreement only; no confidence, silence or human accuracy certification.")
+    return report
+
+
 def evaluate(archive, reference_path, expected_audio_sha256):
     ref_bytes = Path(reference_path).read_bytes()
     reference = tokens(ref_bytes.decode("utf-8-sig"))
@@ -102,12 +162,14 @@ def evaluate(archive, reference_path, expected_audio_sha256):
                 raise ValueError("Recognition mode mismatch.")
             binding = track_binding(data, mode, stages)
             heard = tokens(data["independent_text"])
+            timing = timing_disagreement(data)
             count = edits(reference, heard)
             tracks[mode] = {"status": "measured", "word_errors": count,
                             "reference_words": len(reference), "wer": count/len(reference),
                             "target_met": count/len(reference) < .05,
                             "observed_words": len(heard), "source_binding": binding,
-                            "producer_status": stages.get(STAGES[mode], {}).get("status", "unknown")}
+                            "producer_status": stages.get(STAGES[mode], {}).get("status", "unknown"),
+                            "raw_alignment_diagnostic": timing}
         failures = [{"stage": name, "error_type": stage.get("error_type"),
                      "error": stage.get("error", "")}
                     for name, stage in stages.items() if stage.get("status") == "failed"]

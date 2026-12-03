@@ -39,10 +39,19 @@ jobs:
             echo "Inference skipped: no benchmark requested." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if grep -Fq '[qa-repeat-base]' <<< "$message"; then
-            if [[ "$MODEL" != 'base' ]]; then
+          repeat_model=""
+          if grep -Fq '[qa-repeat-base]' <<< "$message"; then repeat_model=base; fi
+          if grep -Fq '[qa-repeat-large-v3]' <<< "$message"; then
+            if [[ -n "$repeat_model" ]]; then
+              echo "Conflicting repeat requests." >&2
+              exit 1
+            fi
+            repeat_model=large-v3
+          fi
+          if [[ -n "$repeat_model" ]]; then
+            if [[ "$MODEL" != "$repeat_model" ]]; then
               echo "run=false" >> "$GITHUB_OUTPUT"
-              echo "Large-v3 not requested in controlled Base repeat." >> "$GITHUB_STEP_SUMMARY"
+              echo "Model not requested in controlled repeat; no new accuracy evidence." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             echo "repeat=true" >> "$GITHUB_OUTPUT"
@@ -101,10 +110,12 @@ jobs:
           flags=()
           if [[ "$MODEL" == 'large-v3' ]]; then flags+=(--benchmark --accuracy); fi
           python scripts/cloud_audio_smoke.py "${flags[@]}" --vad-ablation --audio benchmarks/suez/Boote_am_Kanal.mp3 --lyrics benchmarks/suez/Suezkanal_lyrics.txt --output song-results --models "${{ runner.temp }}/suez-models"
-      - name: Controlled three-run Base recognition diagnostic
+      - name: Controlled three-run recognition diagnostic
         if: steps.gate.outputs.run == 'true' && steps.gate.outputs.repeat == 'true'
+        env:
+          MODEL: ${{ matrix.model }}
         run: |
-          python -m scripts.qa_repeat_recognition --audio benchmarks/suez/Boote_am_Kanal.mp3 --lyrics benchmarks/suez/Suezkanal_lyrics.txt --models "${{ runner.temp }}/suez-models/hub" --output repeat-results
+          python -m scripts.qa_repeat_recognition --audio benchmarks/suez/Boote_am_Kanal.mp3 --lyrics benchmarks/suez/Suezkanal_lyrics.txt --models "${{ runner.temp }}/suez-models/hub" --output repeat-results --model "$MODEL"
       - name: Independently replay recorded recognition tracks
         if: always() && steps.gate.outputs.run == 'true' && (steps.inference.outcome == 'success' || steps.inference.outcome == 'failure')
         shell: bash

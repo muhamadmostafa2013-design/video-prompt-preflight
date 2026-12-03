@@ -46,3 +46,10 @@ def test_repeat_does_not_select_best_or_hide_timing_drift(qa):
     assert report["max_wer"] == 0
     assert not report["publication_approved"]
     assert qa["summarize"]([a, {"status": "failed"}, a])["decision"] == "incomplete"
+
+
+def test_repeat_has_only_explicit_pinned_model_choices(qa):
+    snapshots = qa["MODEL_SNAPSHOTS"]
+    assert set(snapshots) == {"base", "large-v3"}
+    assert snapshots["large-v3"] == (
+        "Systran/faster-whisper-large-v3", "edaa852ec7e145841d8ffdb056a99866b5f0a478")

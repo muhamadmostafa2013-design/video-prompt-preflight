@@ -77,3 +77,45 @@ def test_vad_replay_validates_source_and_keeps_ablation_separate(tmp_path, fault
     assert result["tracks"]["no_vad_original"]["source_binding"] == "manifest_consistent"
     assert result["first_failure"]["stage"] == "whisper_original"
     assert not result["publication_approved"]
+
+
+def diagnostic_track():
+    return {"independent_text": "Ich lerne", "source_duration_seconds": 4,
+            "raw_segments": [{"text": "Ich lerne", "words": [
+                {"word": "Ich", "start": .1, "end": .3},
+                {"word": "lerne", "start": .5, "end": 1}]}],
+            "word_segments": [{"word": "Ich", "start": .1, "end": .3},
+                              {"word": "lerne", "start": .5, "end": 1.9}]}
+
+
+@pytest.mark.parametrize("fault", ["none", "raw_text", "row_text", "duration", "overlap", "missing"])
+def test_raw_alignment_disagreement_is_never_human_accuracy(fault):
+    compare = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                 "scripts" / "eval_song_artifact.py"))["timing_disagreement"]
+    data = diagnostic_track()
+    if fault == "raw_text":
+        data["independent_text"] = "Ich lese"
+        with pytest.raises(ValueError, match="differs from raw recognition"):
+            compare(data)
+        return
+    if fault == "row_text":
+        data["word_segments"][1]["word"] = "lese"
+    elif fault == "duration":
+        data["source_duration_seconds"] = None
+    elif fault == "overlap":
+        data["word_segments"][1]["start"] = .2
+    elif fault == "missing":
+        del data["raw_segments"]
+    report = compare(data)
+    assert not report["human_timing_verified"]
+    if fault == "none":
+        assert report["geometrically_valid_pairs"] == 2
+        assert report["both_boundaries_within_200ms"] == 1
+        assert report["max_boundary_disagreement_ms"] == 900
+    elif fault == "overlap":
+        assert report["geometrically_valid_pairs"] == 1
+        assert report["aligned_geometry_issues"]["overlap"] == 1
+    elif fault == "missing":
+        assert report["status"] == "raw_segments_missing"
+    else:
+        assert report["status"] == "not_comparable"
