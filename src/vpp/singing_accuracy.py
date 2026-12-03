@@ -53,6 +53,8 @@ def compare_boundaries(a, b, duration, reference):
     Agreement is diagnostic, not a human timing error metric.
     """
     expected = _tokens(reference)
+    if not expected:
+        raise ValueError("Reference must contain lexical words.")
     tables = []
     for track in (a, b):
         words = track["word_segments"]
@@ -61,14 +63,17 @@ def compare_boundaries(a, b, duration, reference):
             raise ValueError("Track does not preserve recognized text.")
         if any(len(_tokens(row["word"])) != 1 for row in words):
             return {"status": "blocked_multi_token_rows", "rows": []}
+        audit = inspect_track(words, duration,
+                              require_alignment_score=track.get("backend") == "faster-whisper+whisperx-alignment")
+        rejected = {issue["index"] - 1 for issue in audit["issues"] if "index" in issue}
         _, mapping = unique_matches(expected, tokens)
-        tables.append((words, mapping))
+        tables.append((words, mapping, rejected))
     rows = []
     for i, token in enumerate(expected):
         intervals = []
-        for words, mapping in tables:
+        for words, mapping, rejected in tables:
             j = mapping[i]["unique"]
-            if j is None:
+            if j is None or j in rejected:
                 break
             row = words[j]
             s, e = row.get("start"), row.get("end")
@@ -83,4 +88,4 @@ def compare_boundaries(a, b, duration, reference):
                          "within_150ms": max(start, end) <= 150})
     return {"status": "review_only", "matched_words": len(rows), "reference_words": len(expected),
             "within_150ms": sum(r["within_150ms"] for r in rows), "rows": rows,
-            "limitations": "Inter-model agreement, not independently annotated timing accuracy."}
+            "limitations": "Inter-model agreement after per-word heuristic screening (no quiet-stem data here), not independently annotated timing accuracy."}

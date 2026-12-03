@@ -77,3 +77,31 @@ def test_model_numbers_never_fill_missing_values_or_clip_boundaries():
     assert rows[0] == {"word": "eins", "start": None, "end": None, "score": None}
     assert rows[1]["start"] == -.01 and rows[1]["end"] == 4.001
     assert rows[2]["start"] is None and rows[2]["end"] is None
+
+
+@pytest.mark.parametrize("reference", ["", "   ", "!!!", None, 123])
+def test_invalid_reference_does_not_crash_or_authorize_evidence(reference):
+    if reference is None:
+        # None explicitly means no reference was supplied.
+        result = inspect_track([{"word": "eins", "start": 0, "end": .5}], 1)
+        assert result["wer"] is None
+        assert result["publication_approved"] is False
+    else:
+        with pytest.raises(ValueError, match="Reference must contain"):
+            inspect_track([{"word": "eins", "start": 0, "end": .5}], 1, reference=reference)
+
+
+def test_energy_rejects_source_replaced_during_decode(tmp_path, monkeypatch):
+    from vpp import song_validation as sv
+
+    source = tmp_path / "synthetic.wav"
+    source.write_bytes(b"original synthetic audio marker")
+    monkeypatch.setattr(sv, "_duration", lambda _: 1.0)
+
+    def decode(*args, **kwargs):
+        source.write_bytes(b"changed synthetic audio marker")
+        return b"\x00\x00" * 16000
+
+    monkeypatch.setattr(sv, "_run", decode)
+    with pytest.raises(ValueError, match="Source audio changed"):
+        sv.vocal_energy(source)

@@ -48,3 +48,23 @@ def test_missing_whisperx_score_does_not_earn_a_clean_timing_audit():
     assert result["timing_audit"]["decision"] == "blocked"
     assert result["timing_audit"]["issues"] == [{"index": 1, "code": "missing_alignment_score"}]
     assert not result["publication_approved"]
+
+
+def test_agreement_excludes_invalid_confidence_and_long_intervals():
+    a = candidate("Suez Said Meer", [row("Suez", 0, .5), row("Said", .6, 1), row("Meer", 1.1, 4.3)])
+    b = candidate("Suez Said Meer", [row("Suez", 0, .5), row("Said", .6, 1), row("Meer", 1.1, 4.3)])
+    a["backend"] = "faster-whisper+whisperx-alignment"
+    a["word_segments"][0]["score"] = .2
+    del a["word_segments"][1]["score"]
+    report = compare_boundaries(a, b, 5, "Suez Said Meer")
+    assert report["matched_words"] == report["within_150ms"] == 0
+    assert report["reference_words"] == 3
+
+
+def test_timing_agreement_retains_only_screened_unique_matches():
+    a = candidate("Suez Said", [row("Suez", 0, .5), row("Said", .6, 1)])
+    b = candidate("Suez Said", [row("Suez", .01, .5), row("Said", .6, 1)])
+    a["word_segments"][1]["score"] = .2
+    report = compare_boundaries(a, b, 2, "Suez Said")
+    assert report["matched_words"] == report["within_150ms"] == 1
+    assert report["rows"][0]["reference_index"] == 1

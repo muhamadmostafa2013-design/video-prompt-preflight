@@ -104,3 +104,10 @@ def test_real_wav_duration_guard(tmp_path):
     reference["source_duration_seconds"] = evidence["source_duration_seconds"] = 5
     with pytest.raises(ValueError, match="Probed audio"):
         score(audio, reference, evidence, verify_media_duration=True)
+
+
+def test_empty_human_reference_is_explicitly_rejected(bundle):
+    audio, reference, evidence = bundle
+    reference["words"] = []
+    with pytest.raises(ValueError, match="at least one timed lexical word"):
+        score(audio, reference, evidence)

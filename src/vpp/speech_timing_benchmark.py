@@ -78,6 +78,8 @@ def score(audio, reference, evidence, *, verify_media_duration=False):
             raise ValueError("Probed audio and evidence durations differ.")
         duration = min(duration, actual)
     expected, _ = _word_rows(reference.get("words"), duration, reference=True)
+    if not expected:
+        raise ValueError("Reference must contain at least one timed lexical word.")
     observed, invalid = _word_rows(evidence.get("words"), duration, reference=False)
     errors, matches = unique_matches([row[0] for row in expected], [row[0] for row in observed])
     onset_errors, offset_errors = [], []

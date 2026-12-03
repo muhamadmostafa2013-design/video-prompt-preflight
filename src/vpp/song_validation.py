@@ -14,6 +14,7 @@ from .song_alignment import _duration, _hash, _number, _tokens
 def vocal_energy(audio):
     """20 ms mono RMS; quiet vocal stem is a heuristic, not verified silence."""
     path = Path(audio).resolve(strict=True)
+    source_hash = _hash(path)
     duration = _duration(path)
     if duration > 300:
         raise ValueError("Full-song review supports up to 300 seconds.")
@@ -39,7 +40,9 @@ def vocal_energy(audio):
             if end-start*.02 >= .25:
                 quiet.append([round(start*.02, 3), round(end, 3)])
             start = None
-    return {"sha256": _hash(path), "duration_seconds": duration, "quiet_intervals": quiet,
+    if _hash(path) != source_hash:
+        raise ValueError("Source audio changed during vocal energy analysis.")
+    return {"sha256": source_hash, "duration_seconds": duration, "quiet_intervals": quiet,
             "rms_threshold": threshold, "frame_seconds": .02,
             "limitations": "Quiet stem energy only; not VAD, music classification or phoneme evidence."}
 
@@ -79,6 +82,8 @@ def inspect_track(words, duration, quiet=(), reference=None, *, require_alignmen
         issues.append({"code": "empty_track"})
     wer = None
     if reference is not None:
+        if not isinstance(reference, str) or not _tokens(reference):
+            raise ValueError("Reference must contain at least one lexical token.")
         expected = _tokens(reference)
         errors, _ = unique_matches(expected, observed)
         wer = errors/len(expected)
