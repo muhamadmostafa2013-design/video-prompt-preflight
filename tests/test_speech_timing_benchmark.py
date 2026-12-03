@@ -111,3 +111,29 @@ def test_empty_human_reference_is_explicitly_rejected(bundle):
     reference["words"] = []
     with pytest.raises(ValueError, match="at least one timed lexical word"):
         score(audio, reference, evidence)
+
+
+@pytest.mark.parametrize("field", ["text", "independent_text"])
+def test_corrected_words_cannot_replace_raw_recognition(bundle, field):
+    audio, reference, evidence = bundle
+    evidence[field] = "ich lese"
+    with pytest.raises(ValueError, match="preserve the declared raw transcript"):
+        score(audio, reference, evidence)
+    evidence[field] = "Ich lerne!"
+    result = score(audio, reference, evidence)
+    assert result["wer"] == 0
+    assert result["transcript_basis"] == "declared_raw_text_consistent"
+    assert not result["publication_approved"]
+
+
+@pytest.mark.parametrize("metadata", [{"recognition_mode": "context_biased"},
+                                    {"independent_recognition": False},
+                                    {"mode": "reference_constrained_candidate"}])
+def test_nonindependent_tracks_cannot_enter_unprompted_benchmark(bundle, metadata):
+    audio, reference, evidence = bundle
+    with pytest.raises(ValueError, match="requires unprompted"):
+        score(audio, reference, {**evidence, **metadata})
+
+
+def test_legacy_word_rows_remain_explicitly_unverified(bundle):
+    assert score(*bundle)["transcript_basis"] == "word_rows_only_unverified"

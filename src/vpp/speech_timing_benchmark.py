@@ -81,6 +81,15 @@ def score(audio, reference, evidence, *, verify_media_duration=False):
     if not expected:
         raise ValueError("Reference must contain at least one timed lexical word.")
     observed, invalid = _word_rows(evidence.get("words"), duration, reference=False)
+    # Reference-constrained or biased output is not independent recognition.
+    if (evidence.get("mode") == "reference_constrained_candidate"
+            or evidence.get("independent_recognition") is False
+            or evidence.get("recognition_mode", "unprompted") != "unprompted"):
+        raise ValueError("Independent timing benchmark requires unprompted ASR evidence.")
+    transcript_fields = [key for key in ("text", "independent_text") if key in evidence]
+    for key in transcript_fields:
+        if not isinstance(evidence[key], str) or _lex(evidence[key]) != [row[0] for row in observed]:
+            raise ValueError("Word track does not preserve the declared raw transcript.")
     errors, matches = unique_matches([row[0] for row in expected], [row[0] for row in observed])
     onset_errors, offset_errors = [], []
     ambiguous = unmatched = invalid_matches = 0
@@ -104,6 +113,7 @@ def score(audio, reference, evidence, *, verify_media_duration=False):
     return {"schema": "vpp-speech-timing-benchmark-1", "reference_words": n,
             "observed_words": len(observed), "word_errors": errors, "wer": errors / n,
             "duration_basis": "ffprobe_metadata" if verify_media_duration else "declared_evidence",
+            "transcript_basis": "declared_raw_text_consistent" if transcript_fields else "word_rows_only_unverified",
             "timed_unique_matches": len(onset_errors), "ambiguous_reference_words": ambiguous,
             "unmatched_reference_words": unmatched, "invalid_timing_reference_words": invalid_matches,
             "invalid_prediction_records": invalid,
@@ -113,7 +123,7 @@ def score(audio, reference, evidence, *, verify_media_duration=False):
                 max(a, b) <= 200 for a, b in zip(onset_errors, offset_errors)) / n,
             "matched_onset_only": _summary(onset_errors), "matched_offset_only": _summary(offset_errors),
             "decision": "review_only", "publication_approved": False,
-            "limitations": "Annotation independence, audio rights, pronunciation and generalization are not verified."}
+            "limitations": "Raw-text consistency is not transcript authentication. Annotation independence, audio rights, pronunciation and generalization are not verified."}
 
 
 def _command(args):

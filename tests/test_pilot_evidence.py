@@ -125,3 +125,62 @@ def test_html_escaped_no_claim_and_no_overwrite(tmp_path, capsys):
     result["limitations"] = "<script>alert(1)</script>"
     assert "&lt;script&gt;" in render_report(result)
     assert "<script>" not in render_report(result)
+
+
+@pytest.mark.parametrize("count", [1, 9, 10, 100, 300])
+@pytest.mark.parametrize("fee", [0, 1000, 100000])
+@pytest.mark.parametrize("cost_pattern", ["mixed", "zero_baseline", "large", "more_expensive"])
+def test_economics_matches_independent_integer_oracle(count, fee, cost_pattern):
+    from fractions import Fraction
+
+    m = manifest(count, "synthetic")
+    m["pilot_fee_cents"] = fee
+    fields = ("provider_cents", "compute_cents", "labor_cents", "other_cents")
+    for i, pair in enumerate(m["pairs"]):
+        for j, field in enumerate(fields):
+            a = (i+1)*(j+3)
+            b = (count-i)*(j+1)
+            if cost_pattern == "zero_baseline":
+                a = 0
+            elif cost_pattern == "large":
+                a, b = 1_000_000_000-i-j, 1_000_000_000-2*i-j
+            elif cost_pattern == "more_expensive":
+                b = a*3
+            pair["baseline"][field] = a
+            pair["vpp"][field] = b
+    baseline = sum(sum(p["baseline"][k] for k in fields) for p in m["pairs"])
+    assisted = sum(sum(p["vpp"][k] for k in fields) for p in m["pairs"])
+    net = baseline-assisted-fee
+    report = evaluate_pilot(m)
+    assert report["baseline"]["total_cents"] == baseline
+    assert report["vpp"]["total_cents"] == assisted
+    assert report["net_savings_cents"] == net
+    percent = round(float(Fraction(100*net, baseline)), 2) if baseline else None
+    assert report["net_cost_reduction_percent"] == percent
+    assert report["decision"] == "synthetic_demo"
+    assert not report["verified_claim"] and not report["publication_approved"]
+    m["pairs"].reverse()
+    assert evaluate_pilot(m) == report
+
+
+@pytest.mark.parametrize("arm", ["baseline", "vpp"])
+@pytest.mark.parametrize("position", [0, 4, 9])
+@pytest.mark.parametrize("fault", ["unreviewed", "rejected", "critical"])
+def test_any_unaccepted_or_unreviewed_arm_blocks_all_savings(arm, position, fault):
+    m = manifest()
+    target = m["pairs"][position][arm]
+    if fault == "unreviewed":
+        target["independent_review"] = False
+    elif fault == "rejected":
+        target["accepted"] = False
+    else:
+        target.update(accepted=False, critical_errors=2)
+    report = evaluate_pilot(m)
+    assert report["matched_pairs"] == 10
+    assert report["decision"] == "quality_not_comparable"
+    assert report["baseline"]["total_cents"] == 13500
+    assert report["vpp"]["total_cents"] == 8500
+    for key in ("gross_savings_cents", "net_savings_cents", "net_cost_reduction_percent",
+                "human_seconds_saved", "generation_attempts_avoided"):
+        assert report[key] is None
+    assert not report["verified_claim"] and not report["publication_approved"]

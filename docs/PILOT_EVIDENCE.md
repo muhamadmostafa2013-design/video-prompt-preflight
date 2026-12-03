@@ -34,3 +34,5 @@ Exact top-level keys: schema_version (1), currency (three uppercase ASCII letter
 - [ ] Customer authorization before publishing any case study, name, logo or financial metric.
 
 This is a first evidence utility, not the private Enterprise product, CRM, payment system, or customer acquisition process.
+
+For investor-facing validation, pre-register the entire matched task set and fixed model/configuration, randomize workflow order where feasible, and have independent reviewers judge outputs without workflow labels where feasible. Record actual full-workflow expenses in one currency using hundredths of that currency; for this v1 report avoid currencies/accounting units with a different minor-unit convention. Keep invoices, compute billing/time logs, task identity, model versions and reviewer decisions privately. Include failures and costly outliers, and never substitute reduced ASR error rates or isolated inference wall times for financial savings. The deterministic accounting regression matrix tests loss, fee, zero-baseline, large integer and incomparable-quality cases; it is synthetic and does not establish ROI.
