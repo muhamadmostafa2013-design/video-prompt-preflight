@@ -28,12 +28,20 @@ jobs:
           persist-credentials: false
       - name: Verify authorized song input and explicit benchmark request
         id: gate
+        env:
+          MODEL: ${{ matrix.model }}
         shell: bash
         run: |
-          if ! git log -1 --format=%s | grep -Fq '[qa-song-recheck]'; then
+          message="$(git log -1 --format=%s)"
+          if ! grep -Fq '[qa-song-recheck]' <<< "$message"; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "::notice::No explicit song benchmark requested. Inference skipped; no accuracy result." 
             echo "Inference skipped: no benchmark requested." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$MODEL" == 'base' ]] && grep -Fq '[qa-large-v3-only]' <<< "$message"; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Base intentionally not rerun; prior failed result retained. No new Base accuracy evidence." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           echo "f4901f2649ea0ec2211ffce7e5a11a013c0427c19d8b6d549d85a634b81b8364  benchmarks/suez/Boote_am_Kanal.mp3" | sha256sum -c -
@@ -44,6 +52,13 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         with:
           python-version: '3.11'
+      - name: Verify or install native media tools before restoring large model caches
+        id: native
+        if: steps.gate.outputs.run == 'true'
+        shell: bash
+        run: |
+          set -o pipefail
+          bash scripts/qa_native_media.sh 2>&1 | tee native-setup.log
       - name: Restore Python package cache
         id: pip-cache
         if: steps.gate.outputs.run == 'true'
@@ -60,19 +75,16 @@ jobs:
             ${{ runner.temp }}/suez-models/hub
             ${{ runner.temp }}/vpp-torch/hub/checkpoints
           key: vpp-models-v1-${{ runner.os }}-${{ matrix.model }}-${{ hashFiles('requirements-cloud.txt') }}
-      - name: Install native tools and model stack
+      - name: Install pinned model stack
         if: steps.gate.outputs.run == 'true'
         run: |
-          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg
-          fi
           python -m pip install --upgrade pip
           python -m pip install torch==2.8.0 torchaudio==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -e . -r requirements-cloud.txt
           python -m pip check
           python -m pip freeze > song-environment.txt
       - name: Full song model and vocabulary evaluation
+        id: inference
         if: steps.gate.outputs.run == 'true'
         env:
           MODEL: ${{ matrix.model }}
@@ -82,7 +94,7 @@ jobs:
           if [[ "$MODEL" == 'large-v3' ]]; then flags+=(--benchmark --accuracy); fi
           python scripts/cloud_audio_smoke.py "${flags[@]}" --vad-ablation --audio benchmarks/suez/Boote_am_Kanal.mp3 --lyrics benchmarks/suez/Suezkanal_lyrics.txt --output song-results --models "${{ runner.temp }}/suez-models"
       - name: Independently replay recorded recognition tracks
-        if: always() && steps.gate.outputs.run == 'true'
+        if: always() && steps.gate.outputs.run == 'true' && (steps.inference.outcome == 'success' || steps.inference.outcome == 'failure')
         shell: bash
         run: |
           test -f song-results/cloud-summary.json
@@ -107,14 +119,14 @@ jobs:
           assert not report["publication_approved"]
           PY
       - name: Save Python package cache
-        if: always() && steps.gate.outputs.run == 'true' && steps.pip-cache.outputs.cache-hit != 'true'
+        if: always() && steps.gate.outputs.run == 'true' && steps.pip-cache.outputs.cache-hit != 'true' && steps.pip-cache.outputs.cache-primary-key != ''
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
           path: ~/.cache/pip
           key: ${{ steps.pip-cache.outputs.cache-primary-key }}
       - name: Save model cache (including when evaluation fails)
-        if: always() && steps.gate.outputs.run == 'true' && steps.models.outputs.cache-hit != 'true'
+        if: always() && steps.gate.outputs.run == 'true' && steps.models.outputs.cache-hit != 'true' && steps.models.outputs.cache-primary-key != ''
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
@@ -128,6 +140,7 @@ jobs:
         with:
           name: qa-song-${{ matrix.model }}-report
           path: |
+            native-setup.log
             song-environment.txt
             song-results/*.json
             song-results/*.log

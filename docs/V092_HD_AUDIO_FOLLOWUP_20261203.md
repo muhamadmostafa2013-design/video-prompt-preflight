@@ -1,0 +1,13 @@
+# V0.9.2 quality follow-up — 2026-12-03
+
+Verified source 18789f5678647cb73f0382b69c53161e6b55cc94. No web or product code change; feature freeze / commercial HOLD remain.
+
+- Python 3.11: 812 passed, 21 skipped; Python matrix, Windows CLI and Ruff passed. https://github.com/muhamadmostafa2013-design/video-prompt-preflight/actions/runs/47107202081
+- Deep validation completed: 300/300 cases, all four low-resolution profiles and three HD/UHD H.264 24fps synthetic fixtures, scoped dependency audit passed. https://github.com/muhamadmostafa2013-design/video-prompt-preflight/actions/runs/47107202179/artifacts/15718487998
+- Media profiles (duration / bytes / encode wall seconds / scan wall seconds / scan maximum RSS KiB): 1080p 30s / 37759789 / 2.33 / 1.47 / 103152; 1080p 300s / 378066353 / 21.90 / 12.99 / 104040; UHD 10s / 52689419 / 2.84 / 1.94 / 213352. All decoded; 1Hz luminance/change samples, not full AI inference or enterprise concurrency. GNU time measures peak RSS of profiled process/children, not total system memory. Runner 4 logical CPUs, 16760320000 bytes RAM.
+- Base original VAD-on again returned empty independent ASR and failed. Independent replay succeeded: stem/on 18/52 (34.62%), mix/off 23/52 (44.23%), stem/off 19/52 (36.54%); all timing audits blocked. Earlier run values 16/52, 20/52, 20/52 respectively; keep both runs, do not cherry-pick. CTC 52/52 errors and timing blocked. Large-v3 native setup failed before inference with apt exit 100, "Unable to locate package ffmpeg"; only Microsoft apt sources appeared in update log. No new Large-v3 metric. https://github.com/muhamadmostafa2013-design/video-prompt-preflight/actions/runs/47107202090 and https://github.com/muhamadmostafa2013-design/video-prompt-preflight/actions/runs/47107202090/artifacts/15721011849
+
+## QA infrastructure correction
+Check media executables before restoring large model caches; bounded standard package install followed, only on Ubuntu noble amd64, by temporary official signed Ubuntu sources if needed. Never disable signature verification or modify system source files. Preserve setup log on failure; do not invoke replay when inference never started. Mocked regression covers ready, normal install, signed recovery and failure. Request Large-v3 only, using the already authorized hash-pinned fixture and existing CPU runner; retain prior Base failure. No paid GPU, new recordings, automatic thresholds or model-routing changes. Check new CI results before claiming correction.
+
+Financial evidence remains absent: no verified paired customer cost records or independent timing/listening annotations. No savings claim or commercial release approval. HD scan times are not actual end-to-end production cost.
