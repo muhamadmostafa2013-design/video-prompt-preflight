@@ -1,6 +1,9 @@
 """Verify that alignment cannot erase independently recognized lexical errors."""
+import json
 import runpy
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 
 def test_cloud_alignment_preserves_independent_text():
@@ -15,3 +18,41 @@ def test_cloud_alignment_preserves_independent_text():
     changed = preserve("Port Sait", rows)
     assert [r["word"] for r in changed] == ["port", "sait"]
     assert all(r["score"] is None for r in changed)
+
+
+def test_empty_asr_persists_raw_evidence_and_fails_cli(monkeypatch, tmp_path):
+    module = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                "scripts" / "cloud_recognize.py"))
+    recognize = module["recognize"]
+    calls = []
+
+    class FakeModel:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def transcribe(self, *args, **kwargs):
+            calls.append(kwargs)
+            return iter([]), None
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=FakeModel))
+    monkeypatch.setitem(sys.modules, "whisperx", SimpleNamespace())
+    monkeypatch.setitem(recognize.__globals__, "version",
+                        lambda name: {"whisperx": "3.7.4", "faster-whisper": "1.2.1"}[name])
+    monkeypatch.setitem(recognize.__globals__, "_duration", lambda path: 1.)
+    audio = tmp_path / "audio.wav"
+    audio.write_bytes(b"fixture")
+    result = recognize(audio, tmp_path)
+    assert result["recognition_status"] == "empty"
+    assert result["independent_text"] == ""
+    assert result["raw_segments"] == result["word_segments"] == []
+    assert calls[0]["vad_filter"] is True
+    assert result["audio_sha256"] and not result["publication_approved"]
+    output = tmp_path / "failed.json"
+    monkeypatch.setattr(sys, "argv", ["cloud_recognize.py", "--audio", str(audio),
+                                      "--model", str(tmp_path), "--output", str(output), "--no-vad"])
+    assert module["main"]() == 2
+    saved = json.loads(output.read_text(encoding="utf-8"))
+    assert saved["recognition_status"] == "empty"
+    assert saved["vad_filter"] is False
+    assert saved["recognition_mode"] == "unprompted"
+    assert calls[1]["vad_filter"] is False and calls[1]["hotwords"] is None

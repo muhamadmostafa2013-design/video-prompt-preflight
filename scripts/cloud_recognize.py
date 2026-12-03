@@ -18,10 +18,12 @@ def preserve_lexical_evidence(text, words):
     return [{"word": token, "start": None, "end": None, "score": None} for token in tokens]
 
 
-def recognize(audio, model_path, *, hotwords=None, beam_size=5):
+def recognize(audio, model_path, *, hotwords=None, beam_size=5, vad_filter=True):
     import whisperx
     from faster_whisper import WhisperModel
 
+    if type(vad_filter) is not bool:
+        raise ValueError("vad_filter must be boolean.")
     if version("whisperx") != "3.7.4" or version("faster-whisper") != "1.2.1":
         raise ValueError("Unexpected model runtime version.")
     path = Path(audio).resolve(strict=True)
@@ -32,7 +34,7 @@ def recognize(audio, model_path, *, hotwords=None, beam_size=5):
                          compute_type="int8", cpu_threads=2, local_files_only=True)
     # Bundled ONNX Silero VAD, no torch.hub code or GitHub API request.
     segments, _ = model.transcribe(str(path), language="de", task="transcribe",
-                                   beam_size=beam_size, vad_filter=True, word_timestamps=True,
+                                   beam_size=beam_size, vad_filter=vad_filter, word_timestamps=True,
                                    condition_on_previous_text=False, hotwords=hotwords)
     raw = [{"start": s.start, "end": s.end, "text": s.text,
             "words": [{"word": w.word, "start": w.start, "end": w.end,
@@ -40,21 +42,26 @@ def recognize(audio, model_path, *, hotwords=None, beam_size=5):
            for s in segments]
     del model
     gc.collect()
-    if not raw or not _tokens(" ".join(s["text"] for s in raw)):
-        raise ValueError("Empty independent ASR result.")
+    text = " ".join(s["text"] for s in raw)
+    report = {
+        "language": "de", "backend": "faster-whisper+whisperx-alignment",
+        "vad": "faster-whisper bundled Silero ONNX" if vad_filter else "disabled (diagnostic)",
+        "vad_filter": vad_filter, "audio_sha256": _hash(path),
+        "source_duration_seconds": duration, "raw_segments": raw,
+        "independent_text": text, "recognition_mode": "context_biased" if hotwords else "unprompted",
+        "hotwords": hotwords, "beam_size": beam_size, "publication_approved": False,
+    }
+    # Empty recognition is a failed condition, not missing evidence.
+    if not _tokens(text):
+        return {**report, "recognition_status": "empty", "segments": [], "word_segments": []}
     aligner, metadata = whisperx.load_align_model(language_code="de", device="cpu")
     signal = whisperx.load_audio(str(path))
     aligned = whisperx.align([{"start": s["start"], "end": s["end"], "text": s["text"]}
                               for s in raw], aligner, metadata, signal, "cpu",
                              interpolate_method="nearest", return_char_alignments=False)
-    text = " ".join(s["text"] for s in raw)
     words = preserve_lexical_evidence(text, aligned.get("word_segments", []))
-    return {"language": "de", "backend": "faster-whisper+whisperx-alignment",
-            "vad": "faster-whisper bundled Silero ONNX", "audio_sha256": _hash(path),
-            "source_duration_seconds": duration, "raw_segments": raw,
-            "segments": aligned.get("segments", []), "word_segments": words,
-            "independent_text": text, "recognition_mode": "context_biased" if hotwords else "unprompted",
-            "hotwords": hotwords, "beam_size": beam_size, "publication_approved": False}
+    return {**report, "recognition_status": "recognized",
+            "segments": aligned.get("segments", []), "word_segments": words}
 
 
 def main():
@@ -64,13 +71,16 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--hotwords", help="Topic vocabulary only, not full reference lyrics")
     parser.add_argument("--beam-size", type=int, choices=(5, 8), default=5)
+    parser.add_argument("--no-vad", action="store_true", help="Separate diagnostic recognition condition")
     args = parser.parse_args()
-    data = recognize(args.audio, args.model, hotwords=args.hotwords, beam_size=args.beam_size)
+    data = recognize(args.audio, args.model, hotwords=args.hotwords, beam_size=args.beam_size,
+                     vad_filter=not args.no_vad)
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x", encoding="utf-8") as handle:
         json.dump(data, handle, ensure_ascii=False, indent=2, allow_nan=False)
+    return 2 if data["recognition_status"] == "empty" else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

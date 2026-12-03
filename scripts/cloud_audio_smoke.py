@@ -33,6 +33,8 @@ def main():
     parser.add_argument("--models", required=True)
     parser.add_argument("--accuracy", action="store_true", help="Compare free and vocabulary-biased recognition")
     parser.add_argument("--benchmark", action="store_true", help="Large-v3 and alternate CTC comparison")
+    parser.add_argument("--compare-no-vad", action="store_true",
+                        help="Separate unprompted original-mix diagnostic")
     parser.add_argument("--audio", help="Authorized local recording, never downloaded from an arbitrary URL")
     parser.add_argument("--lyrics", help="Confirmed full sung text for the recording")
     parser.add_argument("--phoneme-model", help="Local Wav2Vec2 phoneme model directory")
@@ -41,6 +43,8 @@ def main():
     args = parser.parse_args()
     if args.accuracy and (not args.audio or not args.benchmark):
         parser.error("--accuracy requires --audio, --lyrics and --benchmark")
+    if args.compare_no_vad and not args.audio:
+        parser.error("--compare-no-vad requires an authorized recording")
     phone_inputs = (args.phoneme_model, args.phoneme_audio, args.phoneme_reference)
     if any(phone_inputs) and not all(phone_inputs):
         parser.error("Provide all three phoneme inputs together")
@@ -148,15 +152,26 @@ def main():
 
     candidates = {}
 
-    def whisper(audio, label, *, hotwords=None, beam_size=5):
+    def whisper(audio, label, *, hotwords=None, beam_size=5, vad_filter=True):
         folder = out / f"whisperx-{label}"
         target = folder / f"{audio.stem}.json"
+        if target.exists() or target.is_symlink():
+            raise FileExistsError("Use a fresh recognition output directory.")
         command = [sys.executable, str(Path(__file__).with_name("cloud_recognize.py")),
                    "--audio", str(audio), "--model", str(models / "whisper"),
                    "--output", str(target), "--beam-size", str(beam_size)]
         if hotwords:
             command += ["--hotwords", hotwords]
-        run(command, out / f"whisperx-{label}.log")
+        if not vad_filter:
+            command.append("--no-vad")
+        try:
+            run(command, out / f"whisperx-{label}.log")
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode == 2 and target.is_file():
+                failure = json.loads(target.read_text(encoding="utf-8"))
+                if failure.get("recognition_status") == "empty":
+                    raise ValueError("Empty independent ASR result; raw evidence preserved.") from exc
+            raise
         data = json.loads(target.read_text(encoding="utf-8"))
         words = data.get("word_segments", [])
         timed = [w for w in words if isinstance(w.get("start"), (int, float)) and
@@ -192,6 +207,8 @@ def main():
         stage("ctc", lambda: ctc(source, 0, "original"))
         if separated:
             stage("whisper_original", lambda: whisper(source, "original"))
+        if args.compare_no_vad:
+            stage("whisper_original_no_vad", lambda: whisper(source, "original-no-vad", vad_filter=False))
         if args.benchmark and separated:
             stage("reference_align", lambda: reference_align(vocals, lyrics))
             if args.accuracy:
@@ -216,6 +233,8 @@ def main():
     if args.benchmark:
         required += ("whisper_original", "vocal_energy", "reference_align", "ctc_0_vocals",
                      "ctc_1_vocals", "ctc_1_original")
+    if args.compare_no_vad:
+        required += ("whisper_original_no_vad",)
     if args.accuracy:
         required += ("biased_original", "biased_vocals", "timing_comparison")
     if all(phone_inputs):

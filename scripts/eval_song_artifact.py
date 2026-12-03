@@ -11,6 +11,7 @@ from pathlib import Path
 
 TRACKS = {
     "free_original": "song-results/whisperx-original/speech-mix.json",
+    "free_original_no_vad": "song-results/whisperx-original-no-vad/speech-mix.json",
     "free_vocals": "song-results/whisperx-vocals/vocals.json",
     "biased_original": "song-results/whisperx-original-biased/speech-mix.json",
     "biased_vocals": "song-results/whisperx-vocals-biased/vocals.json",
@@ -60,9 +61,17 @@ def evaluate(archive, reference_path, expected_audio_sha256):
             expected_mode = "context_biased" if mode.startswith("biased") else "unprompted"
             if data["recognition_mode"] != expected_mode:
                 raise ValueError("Recognition mode mismatch.")
+            expected_vad = mode != "free_original_no_vad"
+            vad = data.get("vad_filter", True)
+            if vad is not expected_vad:
+                raise ValueError("VAD condition mismatch.")
             heard = tokens(data["independent_text"])
+            status = "measured" if heard else "empty_recognition"
+            declared = data.get("recognition_status")
+            if declared is not None and declared != ("recognized" if heard else "empty"):
+                raise ValueError("Recognition status contradicts independent text.")
             count = edits(reference, heard)
-            tracks[mode] = {"status": "measured", "word_errors": count,
+            tracks[mode] = {"status": status, "vad_filter": vad, "word_errors": count,
                             "reference_words": len(reference), "wer": count/len(reference),
                             "target_met": count/len(reference) < .05,
                             "observed_words": len(heard)}

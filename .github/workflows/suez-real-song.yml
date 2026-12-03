@@ -5,6 +5,8 @@ on:
     paths:
       - 'benchmarks/suez/Boote_am_Kanal.mp3'
       - '.github/workflows/suez-real-song.yml'
+      - 'scripts/cloud_recognize.py'
+      - 'scripts/cloud_audio_smoke.py'
 permissions:
   contents: read
 concurrency:
@@ -81,7 +83,7 @@ jobs:
           MODEL: ${{ matrix.model }}
         shell: bash
         run: |
-          flags=()
+          flags=(--compare-no-vad)
           if [[ "$MODEL" == 'large-v3' ]]; then flags+=(--benchmark --accuracy); fi
           python scripts/cloud_audio_smoke.py "${flags[@]}" --audio benchmarks/suez/Boote_am_Kanal.mp3 --lyrics benchmarks/suez/Suezkanal_lyrics.txt --output song-results --models "${{ runner.temp }}/suez-models"
       - name: Save Python package cache
