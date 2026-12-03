@@ -5,6 +5,7 @@ import argparse
 import gc
 import json
 from importlib.metadata import version
+from itertools import pairwise
 from pathlib import Path
 
 from vpp.acoustic_models import normalize_model_words
@@ -48,7 +49,7 @@ def split_pause_segments(raw, duration):
             continue
         indices = [0, *boundaries, len(words)]
         partition = []
-        for a, b in zip(indices, indices[1:]):
+        for a, b in pairwise(indices):
             partition.append({"start": start if a == 0 else words[a]["start"],
                               "end": end if b == len(words) else words[b-1]["end"],
                               "text": "".join(row["word"] for row in words[a:b])})
