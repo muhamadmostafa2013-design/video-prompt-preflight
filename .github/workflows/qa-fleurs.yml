@@ -1,0 +1,59 @@
+name: qa-fleurs
+on:
+  push:
+    branches: ['qa/vpp-v0.9.2-quality-freeze']
+permissions:
+  contents: read
+jobs:
+  independent-speech:
+    if: contains(github.event.head_commit.message, '[qa-fleurs]')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore existing public model cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/suez-models/hub
+            ${{ runner.temp }}/vpp-torch/hub/checkpoints
+          key: vpp-models-v1-${{ runner.os }}-large-v3-${{ hashFiles('requirements-cloud.txt') }}
+      - name: Prepare minimal CPU ASR evaluator
+        run: |
+          python -m pip install -e . faster-whisper==1.2.1 huggingface-hub==0.36.2 ctranslate2==4.9.1 onnxruntime==1.32.0 pyarrow==20.0.0
+          python -m pip check
+          mkdir -p runtime-evidence
+          python -m pip freeze > runtime-evidence/packages.txt
+          lscpu > runtime-evidence/cpu.txt
+      - name: Evaluate fixed ten-sentence independent test cohort
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/fleurs-cache"
+          ln -s "$RUNNER_TEMP/suez-models/hub" "$RUNNER_TEMP/fleurs-cache/models"
+          mkdir -p "$RUNNER_TEMP/suez-models/hub"
+          python -m scripts.qa_fleurs --output fleurs-results --cache "$RUNNER_TEMP/fleurs-cache"
+      - name: Retain aggregate diagnostics only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fleurs-de-${{ matrix.os }}
+          path: |
+            runtime-evidence/*.txt
+            fleurs-results/fleurs-summary.json
+          if-no-files-found: warn
+          retention-days: 14
