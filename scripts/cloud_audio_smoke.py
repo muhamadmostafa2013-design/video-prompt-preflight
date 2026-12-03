@@ -35,6 +35,7 @@ def main():
     parser.add_argument("--benchmark", action="store_true", help="Large-v3 and alternate CTC comparison")
     parser.add_argument("--vad-ablation", action="store_true",
                         help="Run separate no-VAD diagnostics on an authorized recording; no automatic selection")
+    parser.add_argument("--pause-split-diagnostic", action="store_true", help="Compare vocal alignment at raw ASR pauses; no automatic selection")
     parser.add_argument("--audio", help="Authorized local recording, never downloaded from an arbitrary URL")
     parser.add_argument("--lyrics", help="Confirmed full sung text for the recording")
     parser.add_argument("--phoneme-model", help="Local Wav2Vec2 phoneme model directory")
@@ -162,6 +163,8 @@ def main():
             command += ["--hotwords", hotwords]
         if not vad_enabled:
             command.append("--no-vad")
+        if args.pause_split_diagnostic and label == "vocals":
+            command.append("--pause-split-diagnostic")
         run(command, out / f"whisperx-{label}.log")
         data = json.loads(target.read_text(encoding="utf-8"))
         words = data.get("word_segments", [])
@@ -170,7 +173,11 @@ def main():
         if not words:
             raise ValueError("Recognizer did not emit independent words.")
         candidates[label] = data
-        return {"word_count": len(words), "timed_word_count": len(timed),
+        pause = data.get("pause_split_diagnostic")
+        if pause and pause["status"] == "measured":
+            pause["timing_audit"] = inspect_track(pause["word_segments"], _duration(audio), quiet,
+                                                  reference=reference, require_alignment_score=True)
+        return {"pause_split_diagnostic": pause, "word_count": len(words), "timed_word_count": len(timed),
                 "accuracy": score_candidate(reference, data, _duration(audio), quiet),
                 "backend": data["backend"], "vad": data["vad"],
                 "diagnostics": inspect_track(words, _duration(audio), quiet, reference=reference)}

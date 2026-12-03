@@ -109,6 +109,7 @@ jobs:
         run: |
           flags=()
           if [[ "$MODEL" == 'large-v3' ]]; then flags+=(--benchmark --accuracy); fi
+          if git log -1 --format=%s | grep -Fq '[qa-pause-split]'; then flags+=(--pause-split-diagnostic); fi
           python scripts/cloud_audio_smoke.py "${flags[@]}" --vad-ablation --audio benchmarks/suez/Boote_am_Kanal.mp3 --lyrics benchmarks/suez/Suezkanal_lyrics.txt --output song-results --models "${{ runner.temp }}/suez-models"
       - name: Controlled three-run recognition diagnostic
         if: steps.gate.outputs.run == 'true' && steps.gate.outputs.repeat == 'true'

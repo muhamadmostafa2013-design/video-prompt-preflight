@@ -163,13 +163,22 @@ def evaluate(archive, reference_path, expected_audio_sha256):
             binding = track_binding(data, mode, stages)
             heard = tokens(data["independent_text"])
             timing = timing_disagreement(data)
+            pause = data.get("pause_split_diagnostic")
+            pause_report = None
+            if pause is not None:
+                pause_report = {"status": pause["status"], "cuts": pause["cuts"],
+                                "publication_approved": False}
+                if pause["status"] == "measured":
+                    pause_report["raw_alignment_diagnostic"] = timing_disagreement(
+                        {**data, "word_segments": pause["word_segments"]})
             count = edits(reference, heard)
             tracks[mode] = {"status": "measured", "word_errors": count,
                             "reference_words": len(reference), "wer": count/len(reference),
                             "target_met": count/len(reference) < .05,
                             "observed_words": len(heard), "source_binding": binding,
                             "producer_status": stages.get(STAGES[mode], {}).get("status", "unknown"),
-                            "raw_alignment_diagnostic": timing}
+                            "raw_alignment_diagnostic": timing,
+                            "pause_split_diagnostic": pause_report}
         failures = [{"stage": name, "error_type": stage.get("error_type"),
                      "error": stage.get("error", "")}
                     for name, stage in stages.items() if stage.get("status") == "failed"]
