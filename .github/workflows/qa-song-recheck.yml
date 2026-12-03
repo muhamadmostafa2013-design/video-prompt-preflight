@@ -81,6 +81,31 @@ jobs:
           flags=()
           if [[ "$MODEL" == 'large-v3' ]]; then flags+=(--benchmark --accuracy); fi
           python scripts/cloud_audio_smoke.py "${flags[@]}" --vad-ablation --audio benchmarks/suez/Boote_am_Kanal.mp3 --lyrics benchmarks/suez/Suezkanal_lyrics.txt --output song-results --models "${{ runner.temp }}/suez-models"
+      - name: Independently replay recorded recognition tracks
+        if: always() && steps.gate.outputs.run == 'true'
+        shell: bash
+        run: |
+          test -f song-results/cloud-summary.json
+          python - <<'PY'
+          import zipfile
+          from pathlib import Path
+          from scripts.eval_song_artifact import TRACKS
+
+          names = ["song-results/cloud-summary.json", *TRACKS.values()]
+          with zipfile.ZipFile(Path("song-replay-input.zip"), "x", compression=zipfile.ZIP_DEFLATED) as archive:
+              for name in names:
+                  if Path(name).is_file():
+                      archive.write(name, name)
+          PY
+          python scripts/eval_song_artifact.py --artifact song-replay-input.zip --lyrics benchmarks/suez/Suezkanal_lyrics.txt --audio-sha256 f4901f2649ea0ec2211ffce7e5a11a013c0427c19d8b6d549d85a634b81b8364 --output song-results/independent-replay.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("song-results/independent-replay.json").read_text(encoding="utf-8"))
+          assert any(track["status"] == "measured" for track in report["tracks"].values()), "No recognition evidence"
+          assert not report["publication_approved"]
+          PY
       - name: Save Python package cache
         if: always() && steps.gate.outputs.run == 'true' && steps.pip-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4

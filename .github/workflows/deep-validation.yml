@@ -32,6 +32,25 @@ jobs:
             /usr/bin/time -v -o "validation-evidence/time-$seconds.txt" python -c 'import json,sys; from vpp.quality_engine import visual_scan; r=visual_scan(sys.argv[1]); assert r["full_video_decode"]=="completed"; assert not r["publication_approved"]; print(json.dumps(r,allow_nan=False))' "$RUNNER_TEMP/vpp-$seconds.mp4" > "validation-evidence/scan-$seconds.json"
             rm "$RUNNER_TEMP/vpp-$seconds.mp4"
           done
+      - name: Profile encoded HD and UHD synthetic video
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[qa-hd-profile]')
+        shell: bash
+        run: |
+          mkdir -p validation-evidence/hd
+          ffmpeg -version > validation-evidence/hd/ffmpeg-version.txt
+          lscpu > validation-evidence/hd/cpu.txt
+          free -b > validation-evidence/hd/memory.txt
+          for spec in 1920x1080:30 1920x1080:300 3840x2160:10; do
+            dimensions="${spec%:*}"
+            seconds="${spec#*:}"
+            label="$dimensions-${seconds}s"
+            video="$RUNNER_TEMP/vpp-$label.mp4"
+            report="validation-evidence/hd/$label"
+            /usr/bin/time -v -o "$report-encode.txt" ffmpeg -nostdin -v error -y -f lavfi -i "testsrc2=size=$dimensions:rate=24" -t "$seconds" -an -c:v libx264 -preset ultrafast -crf 27 -pix_fmt yuv420p -threads 2 -movflags +faststart "$video"
+            ffprobe -v error -show_streams -show_format -of json "$video" > "$report-probe.json"
+            /usr/bin/time -v -o "$report-scan.txt" python -c 'import json,sys; from pathlib import Path; from vpp.quality_engine import visual_scan; p=Path(sys.argv[1]); probe=json.loads(Path(sys.argv[2]).read_text()); stream=next(s for s in probe["streams"] if s["codec_type"]=="video"); assert (stream["width"],stream["height"])==tuple(map(int,sys.argv[3].split("x"))); assert stream["avg_frame_rate"]=="24/1"; r=visual_scan(p); assert r["full_video_decode"]=="completed"; assert not r["publication_approved"]; assert abs(r["duration_seconds"]-float(sys.argv[4]))<.05; assert r["samples"]==int(sys.argv[4]); print(json.dumps({"fixture_bytes":p.stat().st_size,"scan":r},allow_nan=False))' "$video" "$report-probe.json" "$dimensions" "$seconds" > "$report-scan.json"
+            rm "$video"
+          done
       - name: Retain test and resource measurements only
         if: always()
         uses: actions/upload-artifact@v4
