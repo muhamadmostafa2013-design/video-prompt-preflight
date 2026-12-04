@@ -6,6 +6,13 @@ VPP catches preventable prompt failures *before* you spend a generation credit. 
 
 > VPP reduces preventable failures. It does **not** claim stochastic video generators can be made 100% artifact-free.
 
+The CLI writes redirected output as UTF-8, including German and Arabic text.
+Read captured `--json` output as UTF-8. To avoid shell-specific encoding when
+saving a report on Windows, prefer the command's `--output` option when provided.
+
+For local reviewer-annotated German speech, use the [speech-timing pilot](docs/SPEECH_TIMING_PILOT.md)
+to measure both word boundaries without exporting recordings or transcripts.
+
 ## Why
 
 AI-video prompts often fail for predictable reasons: conflicting durations, crowded short scenes, wrong-language on-screen text, unwanted subtitles, exact-text drift, speaker/language confusion, dense speech, and contradictory audio instructions. Most of these checks do not need another LLM call.
@@ -109,6 +116,24 @@ vpp triple-review <prompt.txt> --provider veo
 vpp jev-review <prompt.txt> --provider veo --allow-remote-judge
 vpp check-video <video.mp4> --spec <scene.yml> [--ocr] [--asr-model /local/model]
 ```
+
+### Google Flow Veo 3.1 Lite format check
+
+For **Text to Video in the Google Flow UI**, add this opt-in check to Scene Spec lint:
+
+    vpp lint scene.yml --target flow-veo-3.1-lite-text-to-video --json
+
+Set explicit duration (4, 6 or 8 seconds) and aspect ratio ("9:16" or "16:9").
+Unsupported or inferred settings fail lint (exit code 2). Plain lint is unchanged.
+If you imported a prompt and the check flags inferred settings, add the intended duration
+and aspect ratio to the source prompt and re-import it, then run the check again.
+When shortening a shot, review its approved timeline and dialogue rather than assuming
+the original scene fits.
+
+This offline check follows [Google Flow Help](https://support.google.com/flow/answer/16352836?hl=en)
+as checked on 2026-11-27. It does not apply to Gemini, the Veo API, frames or ingredients,
+or any other Flow mode. It cannot verify account availability, current credit cost,
+or actual generation results and makes no request to Google.
 
 ## Regression-first workflow
 
@@ -278,3 +303,13 @@ There is also a browser-only single-scene review panel in Director's Room.
 A successful deterministic preflight **does not certify** German
 pronunciation, full grammar, learning outcomes or the rendered video.
 See [AI Prompt Director guide](docs/AI_PROMPT_DIRECTOR.md).
+
+
+## Experimental v0.7 quality workflow (development branch)
+
+See [V0.7 intelligence workflow](docs/V07_INTELLIGENCE.md) and [example project manifest](examples/quality_project.json). Use `vpp quality-run project.json -o review-run` after installing local models and completing a source-bound alignment. Multi-family consensus, guarded repair, local semantic/appearance evidence and project dashboard remain review-only. No private media upload or paid calls. Version metadata stays 0.5.4 until an accepted release; do not infer production readiness from this branch.
+
+
+## Pilot evidence (experimental)
+
+Compare paired baseline and VPP-assisted workflow costs with declared independent quality review. Run `vpp pilot-report examples/pilot_evidence_synthetic.json --html pilot-demo.html`. This local, review-only report does not authenticate evidence or certify savings. See [pilot protocol](docs/PILOT_EVIDENCE.md). Never commit customer manifests or reports.

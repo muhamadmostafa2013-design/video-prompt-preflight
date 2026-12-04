@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "currency": "USD",
+  "evidence_kind": "synthetic",
+  "rubric_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "pilot_fee_cents": 100,
+  "pairs": [
+    {
+      "task_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "baseline": {
+        "provider_cents": 1000,
+        "compute_cents": 100,
+        "labor_cents": 200,
+        "other_cents": 50,
+        "human_seconds": 60,
+        "attempts": 3,
+        "critical_errors": 0,
+        "accepted": true,
+        "independent_review": true,
+        "evidence_sha256": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+      },
+      "vpp": {
+        "provider_cents": 500,
+        "compute_cents": 100,
+        "labor_cents": 200,
+        "other_cents": 50,
+        "human_seconds": 30,
+        "attempts": 1,
+        "critical_errors": 0,
+        "accepted": true,
+        "independent_review": true,
+        "evidence_sha256": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b"
+      }
+    },
+    {
+      "task_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "baseline": {
+        "provider_cents": 1000,
+        "compute_cents": 100,
+        "labor_cents": 200,
+        "other_cents": 50,
+        "human_seconds": 60,
+        "attempts": 3,
+        "critical_errors": 0,
+        "accepted": true,
+        "independent_review": true,
+        "evidence_sha256": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a"
+      },
+      "vpp": {
+        "provider_cents": 500,
+        "compute_cents": 100,
+        "labor_cents": 200,
+        "other_cents": 50,
+        "human_seconds": 30,
+        "attempts": 1,
+        "critical_errors": 0,
+        "accepted": true,
+        "independent_review": true,
+        "evidence_sha256": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+      }
+    }
+  ]
+}

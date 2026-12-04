@@ -10,6 +10,7 @@ import yaml
 from .analyzer import analyze_scene
 from .compiler import compile_scene
 from .fixer import auto_fix_scene
+from .flow_format import FLOW_VEO_LITE_TEXT, flow_veo_lite_text_findings
 from .german_music_qa import compile_song_prompt, review_song
 from .io import dump_scene, load_scene
 from .jev_judge import jev_review
@@ -50,6 +51,11 @@ def _read_text(path: str) -> str:
 def cmd_lint(args: argparse.Namespace) -> int:
     scene = load_scene(args.file)
     report = analyze_scene(scene)
+    if getattr(args, "target", None) == FLOW_VEO_LITE_TEXT:
+        target_findings = flow_veo_lite_text_findings(scene)
+        if target_findings:
+            report.findings = [finding for finding in report.findings if finding.rule_id != "preflight.clean"]
+            report.findings.extend(target_findings)
     if args.json:
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
     else:
@@ -335,6 +341,8 @@ def build_parser() -> argparse.ArgumentParser:
     lint = sub.add_parser("lint", help="Analyze a structured Scene Spec")
     lint.add_argument("file")
     lint.add_argument("--json", action="store_true")
+    lint.add_argument("--target", choices=(FLOW_VEO_LITE_TEXT,),
+                      help="also check documented Google Flow Veo 3.1 Lite text-to-video format")
     lint.set_defaults(func=cmd_lint)
 
     compile_p = sub.add_parser("compile", help="Compile a Scene Spec into a compact prompt")
@@ -417,10 +425,48 @@ def build_parser() -> argparse.ArgumentParser:
     director.add_argument("--prompt-out", help="Write final generator prompts only if ready")
     director.set_defaults(func=cmd_director_review)
 
+    from .song_alignment import register as register_song_alignment
+    register_song_alignment(sub)
+    from .subtitle_sync import register as register_subtitle_sync
+    register_subtitle_sync(sub)
+    from .quality_engine import register as register_quality_engine
+    register_quality_engine(sub)
+    from .quality_evidence import register as register_quality_evidence
+    register_quality_evidence(sub)
+    from .model_evidence import register as register_model_evidence
+    register_model_evidence(sub)
+    from .intelligence_workflow import register as register_intelligence_workflow
+    register_intelligence_workflow(sub)
+    from .acoustic_models import register as register_acoustic_models
+    register_acoustic_models(sub)
+    from .project_quality import register as register_project_quality
+    register_project_quality(sub)
+    from .integration_audit import register as register_integration_audit
+    register_integration_audit(sub)
+    from .caption_image_qa import register as register_caption_image_qa
+    register_caption_image_qa(sub)
+    from .acoustic_review import register as register_acoustic_review
+    register_acoustic_review(sub)
+    from .studio_review import register as register_studio_review
+    register_studio_review(sub)
+    from .reference_alignment import register as register_reference_alignment
+    register_reference_alignment(sub)
+    from .speech_timing_benchmark import register as register_speech_timing_benchmark
+    register_speech_timing_benchmark(sub)
+    from .pilot_evidence import register as register_pilot_evidence
+    register_pilot_evidence(sub)
+
     return p
 
 
 def main() -> None:
+    # Windows pipes can inherit a legacy code page even on a UTF-8 console.
+    # Keep redirected prompts and JSON lossless, including German and Arabic.
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None and not stream.isatty():
+            reconfigure(encoding="utf-8", errors="backslashreplace")
+
     parser = build_parser()
     args = parser.parse_args()
     try:

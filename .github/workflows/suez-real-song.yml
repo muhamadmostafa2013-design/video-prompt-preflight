@@ -1,0 +1,116 @@
+name: suez-real-song
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'benchmarks/suez/Boote_am_Kanal.mp3'
+      - '.github/workflows/suez-real-song.yml'
+      - 'scripts/cloud_recognize.py'
+      - 'scripts/cloud_audio_smoke.py'
+permissions:
+  contents: read
+concurrency:
+  group: suez-song-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  benchmark:
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'codex/vpp-acoustic-drift-audit-2026-11-26' || github.head_ref == 'integration/vpp-v0.9')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        model: [base, large-v3]
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify authorized song input and explicit benchmark request
+        id: gate
+        shell: bash
+        run: |
+          if ! git log -1 --format=%s | grep -Fq '[suez-song]'; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No explicit song benchmark requested. Inference skipped; no accuracy result." 
+            echo "Inference skipped: no benchmark requested." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "f4901f2649ea0ec2211ffce7e5a11a013c0427c19d8b6d549d85a634b81b8364  benchmarks/suez/Boote_am_Kanal.mp3" | sha256sum -c -
+          echo "92aead8528c64a86b180f0dfd358413766e6b84a9893563156f37a551b5e6a41  benchmarks/suez/Suezkanal_lyrics.txt" | sha256sum -c -
+          echo "TORCH_HOME=$RUNNER_TEMP/vpp-torch" >> "$GITHUB_ENV"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.run == 'true'
+        with:
+          python-version: '3.11'
+      - name: Restore Python package cache
+        id: pip-cache
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/pip
+          key: vpp-pip-v1-${{ runner.os }}-${{ hashFiles('requirements-cloud.txt', 'pyproject.toml') }}
+      - name: Restore model weights
+        id: models
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/suez-models/hub
+            ${{ runner.temp }}/vpp-torch/hub/checkpoints
+          key: vpp-models-v1-${{ runner.os }}-${{ matrix.model }}-${{ hashFiles('requirements-cloud.txt') }}
+      - name: Install native tools and model stack
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          python -m pip install --upgrade pip
+          python -m pip install torch==2.8.0 torchaudio==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e . -r requirements-cloud.txt
+          python -m pip check
+          python -m pip freeze > song-environment.txt
+      - name: Full song model and vocabulary evaluation
+        if: steps.gate.outputs.run == 'true'
+        env:
+          MODEL: ${{ matrix.model }}
+        shell: bash
+        run: |
+          flags=(--compare-no-vad)
+          if [[ "$MODEL" == 'large-v3' ]]; then flags+=(--benchmark --accuracy); fi
+          python scripts/cloud_audio_smoke.py "${flags[@]}" --audio benchmarks/suez/Boote_am_Kanal.mp3 --lyrics benchmarks/suez/Suezkanal_lyrics.txt --output song-results --models "${{ runner.temp }}/suez-models"
+      - name: Save Python package cache
+        if: always() && steps.gate.outputs.run == 'true' && steps.pip-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ~/.cache/pip
+          key: ${{ steps.pip-cache.outputs.cache-primary-key }}
+      - name: Save model cache (including when evaluation fails)
+        if: always() && steps.gate.outputs.run == 'true' && steps.models.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            ${{ runner.temp }}/suez-models/hub
+            ${{ runner.temp }}/vpp-torch/hub/checkpoints
+          key: ${{ steps.models.outputs.cache-primary-key }}
+      - name: Save diagnostics only
+        if: always() && steps.gate.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: suez-song-${{ matrix.model }}-report
+          path: |
+            song-environment.txt
+            song-results/*.json
+            song-results/*.log
+            song-results/whisperx-*/*.json
+          if-no-files-found: warn
+          retention-days: 7
