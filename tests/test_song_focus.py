@@ -154,3 +154,45 @@ def test_decoder_replay_rejects_changed_settings_and_text(tmp_path):
         replay(word_timestamps=True)
     with pytest.raises(ValueError, match="Raw lexical"):
         replay(independent_text="nein")
+
+
+@pytest.mark.parametrize(("expected", "heard", "counts"), [
+    (["a", "b", "c"], ["a", "x", "c"], {"substitution": 1, "deletion": 0, "insertion": 0}),
+    (["a", "b"], ["a"], {"substitution": 0, "deletion": 1, "insertion": 0}),
+    (["a"], ["a", "b"], {"substitution": 0, "deletion": 0, "insertion": 1}),
+    (["a", "a"], [], {"substitution": 0, "deletion": 2, "insertion": 0}),
+])
+def test_independent_edit_breakdown(expected, heard, counts):
+    module = runpy.run_path(str(ROOT / "scripts" / "eval_song_artifact.py"))
+    breakdown = module["edit_breakdown"](expected, heard)
+    assert breakdown["counts"] == counts
+    assert len(breakdown["operations"]) == module["edits"](expected, heard)
+
+
+def test_channel_replay_rejects_swapped_provenance_and_precision(tmp_path):
+    evaluate = runpy.run_path(str(ROOT / "scripts" / "eval_song_artifact.py"))["evaluate"]
+    ref = tmp_path / "lyrics.txt"
+    ref.write_text("ja", encoding="utf-8")
+    archive = tmp_path / "report.zip"
+    summary = {"reference": "ja", "stages": {
+        "fixture": {"status": "completed", "evidence": {"original_sha256": "a"*64, "sha256": "b"*64}},
+        "focus_left_input": {"status": "completed", "evidence": {
+            "sha256": "c"*64, "input_sha256": "b"*64, "channel": 0}}}}
+    data = {"profile": "focus_left", "recognition_mode": "unprompted",
+            "independent_text": "ja", "audio_sha256": "c"*64, "vad_filter": False,
+            "beam_size": 5, "alignment_status": "not_performed", "chunk_profile": None,
+            "condition_on_previous_text": False, "word_timestamps": True,
+            "compute_type": "int8", "raw_segments": [{"text": "ja"}]}
+
+    def replay(**changes):
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("song-results/cloud-summary.json", json.dumps(summary))
+            z.writestr("song-results/whisperx-focus-left/left-mix.json", json.dumps({**data, **changes}))
+        return evaluate(archive, ref, "a"*64)
+
+    assert replay()["tracks"]["focus_left"]["wer"] == 0
+    with pytest.raises(ValueError, match="Compute precision"):
+        replay(compute_type="float32")
+    summary["stages"]["focus_left_input"]["evidence"]["channel"] = 1
+    with pytest.raises(ValueError, match="Channel provenance"):
+        replay()

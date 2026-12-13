@@ -17,6 +17,9 @@ TRACKS = {
     "free_vocals_no_vad": "song-results/whisperx-vocals-no-vad/vocals.json",
     "free_vocals_no_vad_beam8": "song-results/whisperx-vocals-no-vad-beam8/vocals.json",
     "focus_original": "song-results/whisperx-focus-original/speech-mix.json",
+    "focus_left": "song-results/whisperx-focus-left/left-mix.json",
+    "focus_right": "song-results/whisperx-focus-right/right-mix.json",
+    "focus_original_float32": "song-results/whisperx-focus-original-float32/speech-mix.json",
     "focus_original_beam8": "song-results/whisperx-focus-original-beam8/speech-mix.json",
     "focus_original_context": "song-results/whisperx-focus-original-context/speech-mix.json",
     "focus_original_lexical_only": "song-results/whisperx-focus-original-lexical-only/speech-mix.json",
@@ -44,6 +47,41 @@ def edits(reference, observed):
             row.append(min(prior[j]+1, row[-1]+1, prior[j-1]+(expected != heard)))
         prior = row
     return prior[-1]
+
+
+def edit_breakdown(reference, observed):
+    """Deterministic optimal edit trace; ties prefer substitution, then deletion."""
+    n, m = len(reference), len(observed)
+    if not 1 <= n <= 2000 or m > 2000:
+        raise ValueError("Invalid token count.")
+    matrix = [list(range(m + 1))]
+    for i, expected in enumerate(reference, 1):
+        row = [i]
+        for j, heard in enumerate(observed, 1):
+            row.append(min(matrix[-1][j] + 1, row[-1] + 1,
+                           matrix[-1][j-1] + (expected != heard)))
+        matrix.append(row)
+    operations = []
+    i, j = n, m
+    while i or j:
+        if i and j and matrix[i][j] == matrix[i-1][j-1] + (reference[i-1] != observed[j-1]):
+            if reference[i-1] != observed[j-1]:
+                operations.append({"operation": "substitution", "reference_index": i,
+                                   "observed_index": j, "expected": reference[i-1], "heard": observed[j-1]})
+            i -= 1
+            j -= 1
+        elif i and matrix[i][j] == matrix[i-1][j] + 1:
+            operations.append({"operation": "deletion", "reference_index": i,
+                               "expected": reference[i-1]})
+            i -= 1
+        else:
+            operations.append({"operation": "insertion", "observed_index": j,
+                               "heard": observed[j-1]})
+            j -= 1
+    operations.reverse()
+    return {"counts": {kind: sum(row["operation"] == kind for row in operations)
+                       for kind in ("substitution", "deletion", "insertion")},
+            "operations": operations}
 
 
 def evaluate(archive, reference_path, expected_audio_sha256):
@@ -78,6 +116,13 @@ def evaluate(archive, reference_path, expected_audio_sha256):
             )
             if mode.startswith("focus_filtered"):
                 expected_track_hash = stages.get("preprocess", {}).get("evidence", {}).get("sha256")
+            if mode in ("focus_left", "focus_right"):
+                channel = stages.get(mode + "_input", {}).get("evidence", {})
+                if (channel.get("input_sha256") != source.get("sha256")
+                        or type(channel.get("channel")) is not int
+                        or channel["channel"] != (0 if mode == "focus_left" else 1)):
+                    raise ValueError("Channel provenance mismatch.")
+                expected_track_hash = channel.get("sha256")
             if (not isinstance(expected_track_hash, str)
                     or re.fullmatch(r"[0-9a-f]{64}", expected_track_hash) is None
                     or data.get("audio_sha256") != expected_track_hash):
@@ -94,7 +139,12 @@ def evaluate(archive, reference_path, expected_audio_sha256):
                     raise ValueError("Focus profile mismatch.")
                 if data.get("alignment_status") != "not_performed":
                     raise ValueError("Focus timing must remain unverified.")
-                if mode in ("focus_original_beam8", "focus_original_context", "focus_original_lexical_only"):
+                if mode in ("focus_left", "focus_right", "focus_original_float32"):
+                    expected_compute = "float32" if mode == "focus_original_float32" else "int8"
+                    if data.get("compute_type") != expected_compute:
+                        raise ValueError("Compute precision mismatch.")
+                if mode in ("focus_original_beam8", "focus_original_context", "focus_original_lexical_only",
+                            "focus_left", "focus_right", "focus_original_float32"):
                     if data.get("condition_on_previous_text") is not (mode == "focus_original_context"):
                         raise ValueError("Decoder context mismatch.")
                     if data.get("word_timestamps") is not (mode != "focus_original_lexical_only"):
@@ -131,13 +181,17 @@ def evaluate(archive, reference_path, expected_audio_sha256):
             if declared is not None and declared != ("recognized" if heard else "empty"):
                 raise ValueError("Recognition status contradicts independent text.")
             count = edits(reference, heard)
+            breakdown = edit_breakdown(reference, heard)
+            if sum(breakdown["counts"].values()) != count:
+                raise ValueError("Independent edit trace disagrees with WER.")
             tracks[mode] = {"status": status, "vad_filter": vad,
                             "alignment_status": data.get("alignment_status", "not_reported"),
                             "vad_parameters": data.get("vad_parameters"), "beam_size": expected_beam,
                             "duration_after_vad": data.get("duration_after_vad"),
                             "condition_on_previous_text": data.get("condition_on_previous_text"),
                             "word_timestamps": data.get("word_timestamps"),
-                            "word_errors": count,
+                            "word_errors": count, "error_breakdown": breakdown,
+                            "compute_type": data.get("compute_type"),
                             "reference_words": len(reference), "wer": count/len(reference),
                             "target_met": count/len(reference) < .05,
                             "observed_words": len(heard)}

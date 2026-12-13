@@ -19,6 +19,7 @@ CONTEXT = 2
 FILTER = "highpass=f=80,lowpass=f=7500,dynaudnorm=f=500:g=7:p=0.9:m=3"
 DECODE_PROFILES = ("focus_original", "focus_original_beam8",
                    "focus_original_context", "focus_original_lexical_only")
+CHANNEL_PROFILES = {"focus_left": 0, "focus_right": 1}
 
 
 def sha(path):
@@ -108,6 +109,7 @@ def recognize(model, signal, path, profile):
         text = " ".join(s["text"] for s in raw)
     return {"profile": profile, "audio_sha256": sha(path), "source_duration_seconds": duration,
             "recognition_mode": "unprompted", "hotwords": None, **decode_options(profile),
+            "compute_type": "float32" if profile == "focus_original_float32" else "int8",
             "vad_filter": False, "vad_parameters": None,
             "chunk_profile": {"core_seconds": CORE, "context_seconds": CONTEXT} if chunked else None,
             "chunks": chunks, "raw_segments": raw, "independent_text": text,
@@ -123,7 +125,11 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--decode-study", action="store_true",
                         help="Original mix only: baseline and three fixed decoding variations")
+    parser.add_argument("--channel-study", action="store_true",
+                        help="Compare stereo channels and float32 inference against the mono baseline")
     args = parser.parse_args()
+    if args.decode_study and args.channel_study:
+        parser.error("Select one study.")
     from faster_whisper import WhisperModel
     from faster_whisper.audio import decode_audio
     from huggingface_hub import snapshot_download
@@ -173,7 +179,7 @@ def main():
         return {"sha256": sha(filtered), "input_sha256": sha(source), "filter": FILTER,
                 "duration_seconds": len(filtered_signal)/SAMPLE_RATE}
 
-    filtered_ok = False if args.decode_study else stage("preprocess", preprocess)
+    filtered_ok = False if args.decode_study or args.channel_study else stage("preprocess", preprocess)
     snapshot = Path(snapshot_download("Systran/faster-whisper-large-v3",
                                      allow_patterns=["model.bin", "config.json", "tokenizer.json",
                                                      "vocabulary.*", "preprocessor_config.json"]))
@@ -185,12 +191,29 @@ def main():
                          cpu_threads=2, local_files_only=True)
     profiles = ([(name, source, signal) for name in DECODE_PROFILES] if args.decode_study
                 else [("focus_original", source, signal), ("focus_original_chunked", source, signal)])
+    if args.channel_study:
+        profiles = [("focus_original", source, signal)]
+        for name, channel in CHANNEL_PROFILES.items():
+            channel_path = out / (name.removeprefix("focus_") + "-mix.wav")
+
+            def extract_channel(channel=channel, channel_path=channel_path):
+                subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-n", "-i", str(source),
+                                "-af", f"pan=mono|c0=c{channel}", "-ar", "16000", str(channel_path)],
+                               check=True, timeout=90)
+                samples = decode_audio(str(channel_path), sampling_rate=SAMPLE_RATE)
+                if abs(len(samples) - len(signal)) > SAMPLE_RATE * .02:
+                    raise ValueError("Channel extraction changed timeline.")
+                return {"sha256": sha(channel_path), "input_sha256": sha(source),
+                        "channel": channel, "duration_seconds": len(samples)/SAMPLE_RATE}
+
+            if stage(name + "_input", extract_channel):
+                profiles.append((name, channel_path, decode_audio(str(channel_path), sampling_rate=SAMPLE_RATE)))
     if filtered_ok:
         processed = decode_audio(str(filtered), sampling_rate=SAMPLE_RATE)
         profiles += [("focus_filtered", filtered, processed), ("focus_filtered_chunked", filtered, processed)]
 
-    def run_profile(name, path, samples):
-        data = recognize(model, samples, path, name)
+    def run_profile(active_model, name, path, samples):
+        data = recognize(active_model, samples, path, name)
         folder = "whisperx-" + name.replace("_", "-")
         write(out / folder / (path.stem + ".json"), data)
         if data["recognition_status"] != "recognized":
@@ -198,7 +221,17 @@ def main():
         return {"observed_words": len(_tokens(data["independent_text"]))}
 
     for name, path, samples in profiles:
-        stage(name, lambda name=name, path=path, samples=samples: run_profile(name, path, samples))
+        stage(name, lambda name=name, path=path, samples=samples: run_profile(model, name, path, samples))
+    if args.channel_study:
+        # Drop INT8 weights before loading float32 to bound peak memory.
+        model = None
+
+        def float32_profile():
+            precise_model = WhisperModel(str(snapshot), device="cpu", compute_type="float32",
+                                         cpu_threads=2, local_files_only=True)
+            return run_profile(precise_model, "focus_original_float32", source, signal)
+
+        stage("focus_original_float32", float32_profile)
     return int(bool(failures))
 
 

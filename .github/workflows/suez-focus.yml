@@ -30,7 +30,9 @@ jobs:
         shell: bash
         run: |
           subject="$(git log -1 --format=%s)"
-          if [[ "$subject" == *'[suez-decode]'* ]]; then
+          if [[ "$subject" == *'[suez-channel]'* ]]; then
+            echo "study=channel" >> "$GITHUB_OUTPUT"
+          elif [[ "$subject" == *'[suez-decode]'* ]]; then
             echo "study=decode" >> "$GITHUB_OUTPUT"
           elif [[ "$subject" == *'[suez-focus]'* ]]; then
             echo "study=focus" >> "$GITHUB_OUTPUT"
@@ -61,6 +63,7 @@ jobs:
         run: |
           flags=()
           if [[ "$STUDY" == decode ]]; then flags+=(--decode-study); fi
+          if [[ "$STUDY" == channel ]]; then flags+=(--channel-study); fi
           python scripts/song_focus.py --audio benchmarks/suez/Boote_am_Kanal.mp3 --lyrics benchmarks/suez/Suezkanal_lyrics.txt --output song-results "${flags[@]}"
       - name: Independently score and enforce lexical target
         if: always() && steps.gate.outputs.run == 'true'
@@ -76,12 +79,15 @@ jobs:
           import os
           from pathlib import Path
           data = json.loads(Path("song-results/independent-replay.json").read_text())
-          names = ("focus_original", "focus_original_beam8", "focus_original_context",
-                   "focus_original_lexical_only") if os.environ["STUDY"] == "decode" else (
-                   "focus_original", "focus_filtered", "focus_original_chunked", "focus_filtered_chunked")
+          names = {
+              "decode": ("focus_original", "focus_original_beam8", "focus_original_context", "focus_original_lexical_only"),
+              "focus": ("focus_original", "focus_filtered", "focus_original_chunked", "focus_filtered_chunked"),
+              "channel": ("focus_original", "focus_left", "focus_right", "focus_original_float32"),
+          }[os.environ["STUDY"]]
           tracks = {k: data["tracks"][k] for k in names}
           for name, track in tracks.items():
               print(name, track.get("status"), "WER:", track.get("wer"), "errors:", track.get("word_errors"))
+              print("error counts:", track.get("error_breakdown", {}).get("counts"))
           if len(tracks) != 4 or not all(t.get("status") == "measured" for t in tracks.values()):
               raise SystemExit("Incomplete comparison.")
           if not any(t.get("target_met") for t in tracks.values()):
