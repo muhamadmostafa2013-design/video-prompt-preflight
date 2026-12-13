@@ -167,10 +167,12 @@ def main():
         try:
             run(command, out / f"whisperx-{label}.log")
         except subprocess.CalledProcessError as exc:
-            if exc.returncode == 2 and target.is_file():
+            if exc.returncode in (2, 3) and target.is_file():
                 failure = json.loads(target.read_text(encoding="utf-8"))
-                if failure.get("recognition_status") == "empty":
+                if exc.returncode == 2 and failure.get("recognition_status") == "empty":
                     raise ValueError("Empty independent ASR result; raw evidence preserved.") from exc
+                if exc.returncode == 3 and failure.get("alignment_status") == "failed":
+                    raise ValueError("Alignment failed; independent lexical evidence preserved.") from exc
             raise
         data = json.loads(target.read_text(encoding="utf-8"))
         words = data.get("word_segments", [])
@@ -205,8 +207,8 @@ def main():
             stage("vocal_energy", analyze_energy)
             stage("whisperx", lambda: whisper(vocals, "vocals"))
         stage("ctc", lambda: ctc(source, 0, "original"))
-        if separated:
-            stage("whisper_original", lambda: whisper(source, "original"))
+        # Original-mix inference has no dependency on the vocal separator.
+        stage("whisper_original", lambda: whisper(source, "original"))
         if args.compare_no_vad:
             stage("whisper_original_no_vad", lambda: whisper(source, "original-no-vad", vad_filter=False))
         if args.benchmark and separated:
@@ -217,9 +219,15 @@ def main():
                         audio, label+"-biased", hotwords="; ".join(TOPIC_TERMS)))
                 def compare():
                     duration = _duration(source)
-                    return {mode: compare_boundaries(candidates[a], candidates[b], duration, reference)
-                            for mode, a, b in (("free", "original", "vocals"),
-                                                ("biased", "original-biased", "vocals-biased"))}
+                    comparisons = {}
+                    for mode, a, b in (("free", "original", "vocals"),
+                                       ("biased", "original-biased", "vocals-biased")):
+                        missing = [label for label in (a, b) if label not in candidates]
+                        comparisons[mode] = (
+                            {"status": "blocked_missing_candidates", "missing": missing, "rows": []}
+                            if missing else compare_boundaries(candidates[a], candidates[b], duration, reference)
+                        )
+                    return comparisons
                 stage("timing_comparison", compare)
             for i in range(len(ctc_ids)):
                 stage(f"ctc_{i}_vocals", lambda i=i: ctc(vocals, i, "vocals"))

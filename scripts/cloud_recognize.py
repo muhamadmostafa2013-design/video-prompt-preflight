@@ -54,13 +54,18 @@ def recognize(audio, model_path, *, hotwords=None, beam_size=5, vad_filter=True)
     # Empty recognition is a failed condition, not missing evidence.
     if not _tokens(text):
         return {**report, "recognition_status": "empty", "segments": [], "word_segments": []}
-    aligner, metadata = whisperx.load_align_model(language_code="de", device="cpu")
-    signal = whisperx.load_audio(str(path))
-    aligned = whisperx.align([{"start": s["start"], "end": s["end"], "text": s["text"]}
-                              for s in raw], aligner, metadata, signal, "cpu",
-                             interpolate_method="nearest", return_char_alignments=False)
-    words = preserve_lexical_evidence(text, aligned.get("word_segments", []))
-    return {**report, "recognition_status": "recognized",
+    try:
+        aligner, metadata = whisperx.load_align_model(language_code="de", device="cpu")
+        signal = whisperx.load_audio(str(path))
+        aligned = whisperx.align([{"start": s["start"], "end": s["end"], "text": s["text"]}
+                                  for s in raw], aligner, metadata, signal, "cpu",
+                                 interpolate_method="nearest", return_char_alignments=False)
+        words = preserve_lexical_evidence(text, aligned.get("word_segments", []))
+    except Exception as exc:  # noqa: BLE001 -- preserve raw ASR even when alignment fails
+        return {**report, "recognition_status": "recognized", "alignment_status": "failed",
+                "alignment_error_type": type(exc).__name__, "alignment_error": str(exc),
+                "segments": [], "word_segments": preserve_lexical_evidence(text, [])}
+    return {**report, "recognition_status": "recognized", "alignment_status": "completed",
             "segments": aligned.get("segments", []), "word_segments": words}
 
 
@@ -79,7 +84,9 @@ def main():
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x", encoding="utf-8") as handle:
         json.dump(data, handle, ensure_ascii=False, indent=2, allow_nan=False)
-    return 2 if data["recognition_status"] == "empty" else 0
+    if data["recognition_status"] == "empty":
+        return 2
+    return 3 if data.get("alignment_status") == "failed" else 0
 
 
 if __name__ == "__main__":

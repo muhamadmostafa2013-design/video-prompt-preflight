@@ -56,3 +56,41 @@ def test_empty_asr_persists_raw_evidence_and_fails_cli(monkeypatch, tmp_path):
     assert saved["vad_filter"] is False
     assert saved["recognition_mode"] == "unprompted"
     assert calls[1]["vad_filter"] is False and calls[1]["hotwords"] is None
+
+
+def test_alignment_failure_preserves_lexical_evidence_but_fails_cli(monkeypatch, tmp_path):
+    module = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                "scripts" / "cloud_recognize.py"))
+    recognize = module["recognize"]
+
+    class FakeModel:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def transcribe(self, *args, **kwargs):
+            segment = SimpleNamespace(start=0., end=1., text="Port Sait", words=[])
+            return iter([segment]), None
+
+    def fail_alignment(**kwargs):
+        raise RuntimeError("aligner unavailable")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=FakeModel))
+    monkeypatch.setitem(sys.modules, "whisperx", SimpleNamespace(load_align_model=fail_alignment))
+    monkeypatch.setitem(recognize.__globals__, "version",
+                        lambda name: {"whisperx": "3.7.4", "faster-whisper": "1.2.1"}[name])
+    monkeypatch.setitem(recognize.__globals__, "_duration", lambda path: 1.)
+    audio = tmp_path / "audio.wav"
+    audio.write_bytes(b"fixture")
+    output = tmp_path / "failed-alignment.json"
+    monkeypatch.setattr(sys, "argv", ["cloud_recognize.py", "--audio", str(audio),
+                                      "--model", str(tmp_path), "--output", str(output)])
+    assert module["main"]() == 3
+    saved = json.loads(output.read_text(encoding="utf-8"))
+    assert saved["recognition_status"] == "recognized"
+    assert saved["alignment_status"] == "failed"
+    assert saved["alignment_error_type"] == "RuntimeError"
+    assert saved["independent_text"] == "Port Sait"
+    assert saved["raw_segments"][0]["text"] == "Port Sait"
+    assert [r["word"] for r in saved["word_segments"]] == ["port", "sait"]
+    assert all(r["start"] is None and r["end"] is None for r in saved["word_segments"])
+    assert not saved["publication_approved"]

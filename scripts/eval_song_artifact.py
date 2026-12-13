@@ -40,6 +40,9 @@ def evaluate(archive, reference_path, expected_audio_sha256):
     ref_bytes = Path(reference_path).read_bytes()
     reference = tokens(ref_bytes.decode("utf-8-sig"))
     with zipfile.ZipFile(archive) as z:
+        if len(z.namelist()) != len(set(z.namelist())):
+            raise ValueError("Duplicate diagnostic artifact entries.")
+
         def read(name):
             entry = z.getinfo(name)
             if entry.file_size > 8*1024*1024:
@@ -58,6 +61,15 @@ def evaluate(archive, reference_path, expected_audio_sha256):
                 tracks[mode] = {"status": "missing"}
                 continue
             data = read(path)
+            # Bind each transcript to the actual decoded source or separated vocal track.
+            expected_track_hash = (
+                stages.get("demucs", {}).get("evidence", {}).get("vocals_sha256")
+                if mode.endswith("vocals") else source.get("sha256")
+            )
+            if (not isinstance(expected_track_hash, str)
+                    or re.fullmatch(r"[0-9a-f]{64}", expected_track_hash) is None
+                    or data.get("audio_sha256") != expected_track_hash):
+                raise ValueError("Recognition audio hash mismatch.")
             expected_mode = "context_biased" if mode.startswith("biased") else "unprompted"
             if data["recognition_mode"] != expected_mode:
                 raise ValueError("Recognition mode mismatch.")
@@ -71,7 +83,9 @@ def evaluate(archive, reference_path, expected_audio_sha256):
             if declared is not None and declared != ("recognized" if heard else "empty"):
                 raise ValueError("Recognition status contradicts independent text.")
             count = edits(reference, heard)
-            tracks[mode] = {"status": status, "vad_filter": vad, "word_errors": count,
+            tracks[mode] = {"status": status, "vad_filter": vad,
+                            "alignment_status": data.get("alignment_status", "not_reported"),
+                            "word_errors": count,
                             "reference_words": len(reference), "wer": count/len(reference),
                             "target_met": count/len(reference) < .05,
                             "observed_words": len(heard)}
