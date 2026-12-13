@@ -100,3 +100,57 @@ def test_backend_numpy_scalar_types_survive_full_chunk_report(tmp_path):
     target = tmp_path / "evidence.json"
     module["write"](target, data)
     assert json.loads(target.read_text(encoding="utf-8")) == data
+
+
+@pytest.mark.parametrize(("profile", "beam", "context", "timestamps"), [
+    ("focus_original", 5, False, True),
+    ("focus_original_beam8", 8, False, True),
+    ("focus_original_context", 5, True, True),
+    ("focus_original_lexical_only", 5, False, False),
+])
+def test_decode_profiles_use_fixed_reference_blind_options(tmp_path, profile, beam, context, timestamps):
+    from types import SimpleNamespace
+
+    module = runpy.run_path(str(ROOT / "scripts" / "song_focus.py"))
+    class FakeModel:
+        def transcribe(self, signal, **kwargs):
+            assert kwargs == {"language": "de", "task": "transcribe", "vad_filter": False,
+                              "hotwords": None, "beam_size": beam,
+                              "condition_on_previous_text": context, "word_timestamps": timestamps}
+            return iter([SimpleNamespace(start=0, end=1, text="ja", words=[])]), None
+
+    audio = tmp_path / "audio.wav"
+    audio.write_bytes(b"fixture")
+    data = module["recognize"](FakeModel(), [0]*16000, audio, profile)
+    assert data["beam_size"] == beam
+    assert data["condition_on_previous_text"] is context
+    assert data["word_timestamps"] is timestamps
+    assert data["independent_text"] == "ja"
+    assert data["alignment_status"] == "not_performed"
+
+
+def test_decoder_replay_rejects_changed_settings_and_text(tmp_path):
+    evaluate = runpy.run_path(str(ROOT / "scripts" / "eval_song_artifact.py"))["evaluate"]
+    ref = tmp_path / "lyrics.txt"
+    ref.write_text("ja", encoding="utf-8")
+    archive = tmp_path / "report.zip"
+    summary = {"reference": "ja", "stages": {
+        "fixture": {"status": "completed", "evidence": {"original_sha256": "a"*64, "sha256": "b"*64}}}}
+    data = {"profile": "focus_original_lexical_only", "recognition_mode": "unprompted",
+            "independent_text": "ja", "audio_sha256": "b"*64, "vad_filter": False,
+            "beam_size": 5, "alignment_status": "not_performed", "chunk_profile": None,
+            "condition_on_previous_text": False, "word_timestamps": False,
+            "raw_segments": [{"text": "ja"}]}
+
+    def replay(**changes):
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("song-results/cloud-summary.json", json.dumps(summary))
+            z.writestr("song-results/whisperx-focus-original-lexical-only/speech-mix.json",
+                       json.dumps({**data, **changes}))
+        return evaluate(archive, ref, "a"*64)
+
+    assert replay()["tracks"]["focus_original_lexical_only"]["wer"] == 0
+    with pytest.raises(ValueError, match="timestamp setting"):
+        replay(word_timestamps=True)
+    with pytest.raises(ValueError, match="Raw lexical"):
+        replay(independent_text="nein")

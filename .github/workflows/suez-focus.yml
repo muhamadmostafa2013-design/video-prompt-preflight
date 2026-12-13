@@ -29,7 +29,12 @@ jobs:
         id: gate
         shell: bash
         run: |
-          if ! git log -1 --format=%s | grep -Fq '[suez-focus]'; then
+          subject="$(git log -1 --format=%s)"
+          if [[ "$subject" == *'[suez-decode]'* ]]; then
+            echo "study=decode" >> "$GITHUB_OUTPUT"
+          elif [[ "$subject" == *'[suez-focus]'* ]]; then
+            echo "study=focus" >> "$GITHUB_OUTPUT"
+          else
             echo "run=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -50,10 +55,17 @@ jobs:
           python -m pytest -q tests/test_song_focus.py tests/test_eval_song_artifact.py
       - name: Run four independent fixed profiles
         if: steps.gate.outputs.run == 'true'
+        env:
+          STUDY: ${{ steps.gate.outputs.study }}
+        shell: bash
         run: |
-          python scripts/song_focus.py --audio benchmarks/suez/Boote_am_Kanal.mp3 --lyrics benchmarks/suez/Suezkanal_lyrics.txt --output song-results
+          flags=()
+          if [[ "$STUDY" == decode ]]; then flags+=(--decode-study); fi
+          python scripts/song_focus.py --audio benchmarks/suez/Boote_am_Kanal.mp3 --lyrics benchmarks/suez/Suezkanal_lyrics.txt --output song-results "${flags[@]}"
       - name: Independently score and enforce lexical target
         if: always() && steps.gate.outputs.run == 'true'
+        env:
+          STUDY: ${{ steps.gate.outputs.study }}
         shell: bash
         run: |
           test -f song-results/cloud-summary.json
@@ -61,9 +73,13 @@ jobs:
           python scripts/eval_song_artifact.py --artifact focus-replay.zip --lyrics benchmarks/suez/Suezkanal_lyrics.txt --audio-sha256 f4901f2649ea0ec2211ffce7e5a11a013c0427c19d8b6d549d85a634b81b8364 --output song-results/independent-replay.json
           python - <<'PY'
           import json
+          import os
           from pathlib import Path
           data = json.loads(Path("song-results/independent-replay.json").read_text())
-          tracks = {k: v for k, v in data["tracks"].items() if k.startswith("focus_")}
+          names = ("focus_original", "focus_original_beam8", "focus_original_context",
+                   "focus_original_lexical_only") if os.environ["STUDY"] == "decode" else (
+                   "focus_original", "focus_filtered", "focus_original_chunked", "focus_filtered_chunked")
+          tracks = {k: data["tracks"][k] for k in names}
           for name, track in tracks.items():
               print(name, track.get("status"), "WER:", track.get("wer"), "errors:", track.get("word_errors"))
           if len(tracks) != 4 or not all(t.get("status") == "measured" for t in tracks.values()):

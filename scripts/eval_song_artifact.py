@@ -17,6 +17,9 @@ TRACKS = {
     "free_vocals_no_vad": "song-results/whisperx-vocals-no-vad/vocals.json",
     "free_vocals_no_vad_beam8": "song-results/whisperx-vocals-no-vad-beam8/vocals.json",
     "focus_original": "song-results/whisperx-focus-original/speech-mix.json",
+    "focus_original_beam8": "song-results/whisperx-focus-original-beam8/speech-mix.json",
+    "focus_original_context": "song-results/whisperx-focus-original-context/speech-mix.json",
+    "focus_original_lexical_only": "song-results/whisperx-focus-original-lexical-only/speech-mix.json",
     "focus_filtered": "song-results/whisperx-focus-filtered/filtered-mix.json",
     "focus_original_chunked": "song-results/whisperx-focus-original-chunked/speech-mix.json",
     "focus_filtered_chunked": "song-results/whisperx-focus-filtered-chunked/filtered-mix.json",
@@ -91,6 +94,14 @@ def evaluate(archive, reference_path, expected_audio_sha256):
                     raise ValueError("Focus profile mismatch.")
                 if data.get("alignment_status") != "not_performed":
                     raise ValueError("Focus timing must remain unverified.")
+                if mode in ("focus_original_beam8", "focus_original_context", "focus_original_lexical_only"):
+                    if data.get("condition_on_previous_text") is not (mode == "focus_original_context"):
+                        raise ValueError("Decoder context mismatch.")
+                    if data.get("word_timestamps") is not (mode != "focus_original_lexical_only"):
+                        raise ValueError("Decoder timestamp setting mismatch.")
+                    raw_text = " ".join(segment["text"] for segment in data["raw_segments"])
+                    if tokens(raw_text) != tokens(data["independent_text"]):
+                        raise ValueError("Raw lexical evidence mismatch.")
                 if expected_chunk is not None:
                     selected = []
                     for chunk in data["chunks"]:
@@ -109,7 +120,7 @@ def evaluate(archive, reference_path, expected_audio_sha256):
             expected_parameters = {"threshold": 0.3} if mode == "free_original_relaxed_vad" else None
             if data.get("vad_parameters") != expected_parameters:
                 raise ValueError("VAD parameters mismatch.")
-            expected_beam = 8 if mode == "free_vocals_no_vad_beam8" else 5
+            expected_beam = 8 if mode in ("free_vocals_no_vad_beam8", "focus_original_beam8") else 5
             if type(data.get("beam_size", 5)) is not int or data.get("beam_size", 5) != expected_beam:
                 raise ValueError("Beam size mismatch.")
             if expected_mode == "unprompted" and data.get("hotwords"):
@@ -124,6 +135,8 @@ def evaluate(archive, reference_path, expected_audio_sha256):
                             "alignment_status": data.get("alignment_status", "not_reported"),
                             "vad_parameters": data.get("vad_parameters"), "beam_size": expected_beam,
                             "duration_after_vad": data.get("duration_after_vad"),
+                            "condition_on_previous_text": data.get("condition_on_previous_text"),
+                            "word_timestamps": data.get("word_timestamps"),
                             "word_errors": count,
                             "reference_words": len(reference), "wer": count/len(reference),
                             "target_met": count/len(reference) < .05,

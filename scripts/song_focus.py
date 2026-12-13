@@ -17,6 +17,8 @@ SAMPLE_RATE = 16000
 CORE = 20
 CONTEXT = 2
 FILTER = "highpass=f=80,lowpass=f=7500,dynaudnorm=f=500:g=7:p=0.9:m=3"
+DECODE_PROFILES = ("focus_original", "focus_original_beam8",
+                   "focus_original_context", "focus_original_lexical_only")
 
 
 def sha(path):
@@ -67,10 +69,15 @@ def own_words(words, offset, core_start, core_end, window_duration):
     return result
 
 
-def transcribe(model, signal):
+def decode_options(profile):
+    return {"beam_size": 8 if profile == "focus_original_beam8" else 5,
+            "condition_on_previous_text": profile == "focus_original_context",
+            "word_timestamps": profile != "focus_original_lexical_only"}
+
+
+def transcribe(model, signal, profile):
     segments, _ = model.transcribe(signal, language="de", task="transcribe",
-                                   beam_size=5, vad_filter=False, word_timestamps=True,
-                                   condition_on_previous_text=False, hotwords=None)
+                                   vad_filter=False, hotwords=None, **decode_options(profile))
     return [{"start": float(s.start), "end": float(s.end), "text": s.text,
              "words": [{"word": w.word, "start": float(w.start), "end": float(w.end),
                         "asr_probability": None if w.probability is None else float(w.probability)}
@@ -85,7 +92,7 @@ def recognize(model, signal, path, profile):
     if chunked:
         selected = []
         for left, right, start, end in windows(duration):
-            raw = transcribe(model, signal[round(left*SAMPLE_RATE):round(right*SAMPLE_RATE)])
+            raw = transcribe(model, signal[round(left*SAMPLE_RATE):round(right*SAMPLE_RATE)], profile)
             words = [word for segment in raw for word in segment["words"]]
             if _tokens(" ".join(s["text"] for s in raw)) != _tokens(" ".join(w["word"] for w in words)):
                 raise ValueError("Chunk words do not preserve ASR text; merge blocked.")
@@ -97,10 +104,10 @@ def recognize(model, signal, path, profile):
         text = " ".join(selected)
         raw = []
     else:
-        raw = transcribe(model, signal)
+        raw = transcribe(model, signal, profile)
         text = " ".join(s["text"] for s in raw)
     return {"profile": profile, "audio_sha256": sha(path), "source_duration_seconds": duration,
-            "recognition_mode": "unprompted", "hotwords": None, "beam_size": 5,
+            "recognition_mode": "unprompted", "hotwords": None, **decode_options(profile),
             "vad_filter": False, "vad_parameters": None,
             "chunk_profile": {"core_seconds": CORE, "context_seconds": CONTEXT} if chunked else None,
             "chunks": chunks, "raw_segments": raw, "independent_text": text,
@@ -114,6 +121,8 @@ def main():
     parser.add_argument("--audio", required=True)
     parser.add_argument("--lyrics", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--decode-study", action="store_true",
+                        help="Original mix only: baseline and three fixed decoding variations")
     args = parser.parse_args()
     from faster_whisper import WhisperModel
     from faster_whisper.audio import decode_audio
@@ -164,7 +173,7 @@ def main():
         return {"sha256": sha(filtered), "input_sha256": sha(source), "filter": FILTER,
                 "duration_seconds": len(filtered_signal)/SAMPLE_RATE}
 
-    filtered_ok = stage("preprocess", preprocess)
+    filtered_ok = False if args.decode_study else stage("preprocess", preprocess)
     snapshot = Path(snapshot_download("Systran/faster-whisper-large-v3",
                                      allow_patterns=["model.bin", "config.json", "tokenizer.json",
                                                      "vocabulary.*", "preprocessor_config.json"]))
@@ -174,7 +183,8 @@ def main():
                         "device": "cpu", "compute_type": "int8"}
     model = WhisperModel(str(snapshot), device="cpu", compute_type="int8",
                          cpu_threads=2, local_files_only=True)
-    profiles = [("focus_original", source, signal), ("focus_original_chunked", source, signal)]
+    profiles = ([(name, source, signal) for name in DECODE_PROFILES] if args.decode_study
+                else [("focus_original", source, signal), ("focus_original_chunked", source, signal)])
     if filtered_ok:
         processed = decode_audio(str(filtered), sampling_rate=SAMPLE_RATE)
         profiles += [("focus_filtered", filtered, processed), ("focus_filtered_chunked", filtered, processed)]
