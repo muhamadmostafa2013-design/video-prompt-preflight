@@ -9,6 +9,8 @@ import unicodedata
 import zipfile
 from pathlib import Path
 
+from vpp.song_consensus import agree
+
 TRACKS = {
     "free_original": "song-results/whisperx-original/speech-mix.json",
     "free_original_no_vad": "song-results/whisperx-original-no-vad/speech-mix.json",
@@ -17,6 +19,9 @@ TRACKS = {
     "free_vocals_no_vad": "song-results/whisperx-vocals-no-vad/vocals.json",
     "free_vocals_no_vad_beam8": "song-results/whisperx-vocals-no-vad-beam8/vocals.json",
     "focus_original": "song-results/whisperx-focus-original/speech-mix.json",
+    "focus_slow": "song-results/whisperx-focus-slow/slow-mix.json",
+    "focus_fast": "song-results/whisperx-focus-fast/fast-mix.json",
+    "focus_consensus": "song-results/whisperx-focus-consensus/speech-mix.json",
     "focus_left": "song-results/whisperx-focus-left/left-mix.json",
     "focus_right": "song-results/whisperx-focus-right/right-mix.json",
     "focus_original_float32": "song-results/whisperx-focus-original-float32/speech-mix.json",
@@ -104,6 +109,7 @@ def evaluate(archive, reference_path, expected_audio_sha256):
         if tokens(summary["reference"]) != reference:
             raise ValueError("Reference text mismatch.")
         tracks = {}
+        verified_text = {}
         for mode, path in TRACKS.items():
             if path not in z.namelist():
                 tracks[mode] = {"status": "missing"}
@@ -123,6 +129,12 @@ def evaluate(archive, reference_path, expected_audio_sha256):
                         or channel["channel"] != (0 if mode == "focus_left" else 1)):
                     raise ValueError("Channel provenance mismatch.")
                 expected_track_hash = channel.get("sha256")
+            if mode in ("focus_slow", "focus_fast"):
+                tempo = stages.get(mode + "_input", {}).get("evidence", {})
+                if (tempo.get("input_sha256") != source.get("sha256")
+                        or tempo.get("factor") != (0.95 if mode == "focus_slow" else 1.05)):
+                    raise ValueError("Tempo provenance mismatch.")
+                expected_track_hash = tempo.get("sha256")
             if (not isinstance(expected_track_hash, str)
                     or re.fullmatch(r"[0-9a-f]{64}", expected_track_hash) is None
                     or data.get("audio_sha256") != expected_track_hash):
@@ -139,12 +151,22 @@ def evaluate(archive, reference_path, expected_audio_sha256):
                     raise ValueError("Focus profile mismatch.")
                 if data.get("alignment_status") != "not_performed":
                     raise ValueError("Focus timing must remain unverified.")
-                if mode in ("focus_left", "focus_right", "focus_original_float32"):
+                if mode == "focus_consensus":
+                    inputs = ("focus_original", "focus_slow", "focus_fast")
+                    if (data.get("consensus_inputs") != list(inputs)
+                            or data.get("timing_transfer_permitted") is not False
+                            or not all(name in verified_text for name in inputs)):
+                        raise ValueError("Consensus inputs incomplete or invalid.")
+                    result = agree(*(verified_text[name] for name in inputs))
+                    if (data["independent_text"] != result["text"]
+                            or data.get("consensus_changes") != result["changes"]):
+                        raise ValueError("Consensus replay mismatch.")
+                if mode in ("focus_left", "focus_right", "focus_original_float32", "focus_slow", "focus_fast"):
                     expected_compute = "float32" if mode == "focus_original_float32" else "int8"
                     if data.get("compute_type") != expected_compute:
                         raise ValueError("Compute precision mismatch.")
                 if mode in ("focus_original_beam8", "focus_original_context", "focus_original_lexical_only",
-                            "focus_left", "focus_right", "focus_original_float32"):
+                            "focus_left", "focus_right", "focus_original_float32", "focus_slow", "focus_fast"):
                     if data.get("condition_on_previous_text") is not (mode == "focus_original_context"):
                         raise ValueError("Decoder context mismatch.")
                     if data.get("word_timestamps") is not (mode != "focus_original_lexical_only"):
@@ -180,6 +202,12 @@ def evaluate(archive, reference_path, expected_audio_sha256):
             declared = data.get("recognition_status")
             if declared is not None and declared != ("recognized" if heard else "empty"):
                 raise ValueError("Recognition status contradicts independent text.")
+            if status == "measured":
+                if mode == "focus_original":
+                    raw_text = " ".join(segment["text"] for segment in data["raw_segments"])
+                    if tokens(raw_text) != heard:
+                        raise ValueError("Baseline raw lexical evidence mismatch.")
+                verified_text[mode] = data["independent_text"]
             count = edits(reference, heard)
             breakdown = edit_breakdown(reference, heard)
             if sum(breakdown["counts"].values()) != count:

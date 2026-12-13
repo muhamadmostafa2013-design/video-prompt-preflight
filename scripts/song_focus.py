@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from vpp.song_alignment import _tokens
+from vpp.song_consensus import agree
 
 SAMPLE_RATE = 16000
 CORE = 20
@@ -20,6 +21,7 @@ FILTER = "highpass=f=80,lowpass=f=7500,dynaudnorm=f=500:g=7:p=0.9:m=3"
 DECODE_PROFILES = ("focus_original", "focus_original_beam8",
                    "focus_original_context", "focus_original_lexical_only")
 CHANNEL_PROFILES = {"focus_left": 0, "focus_right": 1}
+TEMPO_PROFILES = {"focus_slow": 0.95, "focus_fast": 1.05}
 
 
 def sha(path):
@@ -127,8 +129,10 @@ def main():
                         help="Original mix only: baseline and three fixed decoding variations")
     parser.add_argument("--channel-study", action="store_true",
                         help="Compare stereo channels and float32 inference against the mono baseline")
+    parser.add_argument("--tempo-study", action="store_true",
+                        help="Compare mild pitch-preserving speed changes and conservative agreement")
     args = parser.parse_args()
-    if args.decode_study and args.channel_study:
+    if sum((args.decode_study, args.channel_study, args.tempo_study)) > 1:
         parser.error("Select one study.")
     from faster_whisper import WhisperModel
     from faster_whisper.audio import decode_audio
@@ -179,7 +183,7 @@ def main():
         return {"sha256": sha(filtered), "input_sha256": sha(source), "filter": FILTER,
                 "duration_seconds": len(filtered_signal)/SAMPLE_RATE}
 
-    filtered_ok = False if args.decode_study or args.channel_study else stage("preprocess", preprocess)
+    filtered_ok = False if args.decode_study or args.channel_study or args.tempo_study else stage("preprocess", preprocess)
     snapshot = Path(snapshot_download("Systran/faster-whisper-large-v3",
                                      allow_patterns=["model.bin", "config.json", "tokenizer.json",
                                                      "vocabulary.*", "preprocessor_config.json"]))
@@ -208,6 +212,23 @@ def main():
 
             if stage(name + "_input", extract_channel):
                 profiles.append((name, channel_path, decode_audio(str(channel_path), sampling_rate=SAMPLE_RATE)))
+    if args.tempo_study:
+        profiles = [("focus_original", source, signal)]
+        for name, factor in TEMPO_PROFILES.items():
+            tempo_path = out / (name.removeprefix("focus_") + "-mix.wav")
+
+            def extract_tempo(factor=factor, tempo_path=tempo_path):
+                subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-n", "-i", str(source),
+                                "-af", f"atempo={factor}", "-ac", "1", "-ar", "16000", str(tempo_path)],
+                               check=True, timeout=90)
+                samples = decode_audio(str(tempo_path), sampling_rate=SAMPLE_RATE)
+                if abs(len(samples)/SAMPLE_RATE - duration/factor) > .3:
+                    raise ValueError("Unexpected tempo duration.")
+                return {"sha256": sha(tempo_path), "input_sha256": sha(source),
+                        "factor": factor, "duration_seconds": len(samples)/SAMPLE_RATE}
+
+            if stage(name + "_input", extract_tempo):
+                profiles.append((name, tempo_path, decode_audio(str(tempo_path), sampling_rate=SAMPLE_RATE)))
     if filtered_ok:
         processed = decode_audio(str(filtered), sampling_rate=SAMPLE_RATE)
         profiles += [("focus_filtered", filtered, processed), ("focus_filtered_chunked", filtered, processed)]
@@ -222,6 +243,30 @@ def main():
 
     for name, path, samples in profiles:
         stage(name, lambda name=name, path=path, samples=samples: run_profile(model, name, path, samples))
+    if args.tempo_study:
+        def consensus_profile():
+            names = ("focus_original", "focus_slow", "focus_fast")
+            inputs = []
+            for name in names:
+                if stages.get(name, {}).get("status") != "completed":
+                    raise ValueError("Consensus input incomplete.")
+                stem = "speech-mix" if name == "focus_original" else name.removeprefix("focus_") + "-mix"
+                report = out / ("whisperx-" + name.replace("_", "-")) / (stem + ".json")
+                inputs.append(json.loads(report.read_text(encoding="utf-8"))["independent_text"])
+            result = agree(*inputs)
+            data = {"profile": "focus_consensus", "audio_sha256": sha(source),
+                    "recognition_mode": "unprompted", "hotwords": None, "vad_filter": False,
+                    "vad_parameters": None, "beam_size": 5, "chunk_profile": None,
+                    "alignment_status": "not_performed", "publication_approved": False,
+                    "recognition_status": "recognized" if _tokens(result["text"]) else "empty",
+                    "independent_text": result["text"], "consensus_changes": result["changes"],
+                    "consensus_inputs": list(names), "timing_transfer_permitted": False}
+            write(out / "whisperx-focus-consensus" / "speech-mix.json", data)
+            if not _tokens(result["text"]):
+                raise ValueError("Empty consensus.")
+            return {"observed_words": len(_tokens(result["text"])), "changes": len(result["changes"])}
+
+        stage("focus_consensus", consensus_profile)
     if args.channel_study:
         # Drop INT8 weights before loading float32 to bound peak memory.
         model = None

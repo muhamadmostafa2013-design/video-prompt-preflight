@@ -196,3 +196,24 @@ def test_channel_replay_rejects_swapped_provenance_and_precision(tmp_path):
     summary["stages"]["focus_left_input"]["evidence"]["channel"] = 1
     with pytest.raises(ValueError, match="Channel provenance"):
         replay()
+
+
+@pytest.mark.parametrize(("base", "first", "second", "expected"), [
+    ("a x c", "a b c", "a b c", "a b c"),
+    ("a x c", "a b c", "a d c", "a x c"),
+    ("a extra b", "a b", "a b", "a b"),
+    ("a b", "a new b", "a b", "a b"),
+    ("a a b", "a a b", "a a b", "a a b"),
+    ("a b", "a new b", "a new b", "a new b"),
+])
+def test_conservative_consensus(base, first, second, expected):
+    from vpp.song_consensus import agree
+
+    assert agree(base, first, second)["text"] == expected
+
+
+def test_consensus_requires_nonempty_hypotheses():
+    from vpp.song_consensus import agree
+
+    with pytest.raises(ValueError, match="nonempty"):
+        agree("a", "", "a")
