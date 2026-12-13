@@ -53,3 +53,50 @@ def test_focus_replay_validates_ownership_and_filtered_hash(tmp_path):
     write(digest="b"*64)
     with pytest.raises(ValueError, match="audio hash"):
         evaluate(archive, ref, "a"*64)
+
+
+def test_atomic_json_never_leaves_partial_evidence(tmp_path):
+    write = runpy.run_path(str(ROOT / "scripts" / "song_focus.py"))["write"]
+    target = tmp_path / "evidence.json"
+    with pytest.raises(TypeError):
+        write(target, {"valid": True, "invalid": object()})
+    assert not target.exists()
+    assert list(tmp_path.iterdir()) == []
+    write(target, {"original": 1})
+    with pytest.raises(FileExistsError):
+        write(target, {"original": 2})
+    assert json.loads(target.read_text(encoding="utf-8")) == {"original": 1}
+    with pytest.raises(ValueError):
+        write(target, {"invalid": float("nan")}, replace=True)
+    assert json.loads(target.read_text(encoding="utf-8")) == {"original": 1}
+    write(target, {"replaced": 2}, replace=True)
+    assert json.loads(target.read_text(encoding="utf-8")) == {"replaced": 2}
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_backend_numpy_scalar_types_survive_full_chunk_report(tmp_path):
+    from types import SimpleNamespace
+
+    np = pytest.importorskip("numpy")
+    module = runpy.run_path(str(ROOT / "scripts" / "song_focus.py"))
+
+    class FakeModel:
+        def transcribe(self, signal, **kwargs):
+            word = SimpleNamespace(word=" ja", start=np.float32(.5), end=np.float64(1.5),
+                                   probability=np.float32(.8))
+            segment = SimpleNamespace(start=np.float64(0), end=np.float32(2),
+                                      text="ja", words=[word])
+            assert kwargs["vad_filter"] is False and kwargs["hotwords"] is None
+            return iter([segment]), None
+
+    audio = tmp_path / "audio.wav"
+    audio.write_bytes(b"fixture")
+    signal = np.zeros(21 * 16000, dtype=np.float32)
+    data = module["recognize"](FakeModel(), signal, audio, "focus_original_chunked")
+    rows = [row for chunk in data["chunks"] for row in chunk["words"]]
+    assert rows and all(type(row["selected"]) is bool for row in rows)
+    assert all(type(row["start"]) is float for row in rows)
+    assert all(type(row["asr_probability"]) is float for row in rows)
+    target = tmp_path / "evidence.json"
+    module["write"](target, data)
+    assert json.loads(target.read_text(encoding="utf-8")) == data

@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import argparse
-import gc
 import hashlib
 import json
 import math
+import os
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 from vpp.song_alignment import _tokens
@@ -22,10 +23,26 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def write(path, data):
+def write(path, data, *, replace=False):
+    """Serialize completely, then publish atomically in the destination directory."""
+    payload = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("x", encoding="utf-8") as handle:
-        json.dump(data, handle, ensure_ascii=False, indent=2, allow_nan=False)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=".json-", suffix=".tmp", delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if replace:
+            os.replace(temporary, path)
+        else:
+            # Exclusive publication: never replace an earlier evidence file.
+            os.link(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def windows(duration):
@@ -40,13 +57,13 @@ def own_words(words, offset, core_start, core_end, window_duration):
     """Use fixed half-open time ownership, not reference words or WER."""
     result = []
     for word in words:
-        start, end = word["start"], word["end"]
+        start, end = float(word["start"]), float(word["end"])
         if (not math.isfinite(start) or not math.isfinite(end)
                 or not 0 <= start < end <= window_duration + .1):
             raise ValueError("Invalid local word interval; chunk merge blocked.")
         start, end = start + offset, end + offset
         result.append({**word, "start": start, "end": end,
-                       "selected": core_start <= (start + end) / 2 < core_end})
+                       "selected": bool(core_start <= (start + end) / 2 < core_end)})
     return result
 
 
@@ -54,9 +71,10 @@ def transcribe(model, signal):
     segments, _ = model.transcribe(signal, language="de", task="transcribe",
                                    beam_size=5, vad_filter=False, word_timestamps=True,
                                    condition_on_previous_text=False, hotwords=None)
-    return [{"start": s.start, "end": s.end, "text": s.text,
-             "words": [{"word": w.word, "start": w.start, "end": w.end,
-                        "asr_probability": w.probability} for w in (s.words or [])]}
+    return [{"start": float(s.start), "end": float(s.end), "text": s.text,
+             "words": [{"word": w.word, "start": float(w.start), "end": float(w.end),
+                        "asr_probability": None if w.probability is None else float(w.probability)}
+                       for w in (s.words or [])]}
             for s in segments]
 
 
@@ -122,8 +140,7 @@ def main():
             print(name, "failed", type(exc).__name__, str(exc), flush=True)
             return False
         finally:
-            (out / "cloud-summary.json").write_text(json.dumps(summary, ensure_ascii=False,
-                indent=2, allow_nan=False), encoding="utf-8")
+            write(out / "cloud-summary.json", summary, replace=True)
 
     def convert():
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-n", "-i", str(audio),
@@ -172,8 +189,6 @@ def main():
 
     for name, path, samples in profiles:
         stage(name, lambda name=name, path=path, samples=samples: run_profile(name, path, samples))
-    del model
-    gc.collect()
     return int(bool(failures))
 
 
