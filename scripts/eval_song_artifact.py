@@ -16,6 +16,10 @@ TRACKS = {
     "free_original_relaxed_vad": "song-results/whisperx-original-relaxed-vad/speech-mix.json",
     "free_vocals_no_vad": "song-results/whisperx-vocals-no-vad/vocals.json",
     "free_vocals_no_vad_beam8": "song-results/whisperx-vocals-no-vad-beam8/vocals.json",
+    "focus_original": "song-results/whisperx-focus-original/speech-mix.json",
+    "focus_filtered": "song-results/whisperx-focus-filtered/filtered-mix.json",
+    "focus_original_chunked": "song-results/whisperx-focus-original-chunked/speech-mix.json",
+    "focus_filtered_chunked": "song-results/whisperx-focus-filtered-chunked/filtered-mix.json",
     "biased_original": "song-results/whisperx-original-biased/speech-mix.json",
     "biased_vocals": "song-results/whisperx-vocals-biased/vocals.json",
 }
@@ -69,6 +73,8 @@ def evaluate(archive, reference_path, expected_audio_sha256):
                 stages.get("demucs", {}).get("evidence", {}).get("vocals_sha256")
                 if "vocals" in mode else source.get("sha256")
             )
+            if mode.startswith("focus_filtered"):
+                expected_track_hash = stages.get("preprocess", {}).get("evidence", {}).get("sha256")
             if (not isinstance(expected_track_hash, str)
                     or re.fullmatch(r"[0-9a-f]{64}", expected_track_hash) is None
                     or data.get("audio_sha256") != expected_track_hash):
@@ -78,6 +84,25 @@ def evaluate(archive, reference_path, expected_audio_sha256):
                 raise ValueError("Recognition mode mismatch.")
             expected_vad = mode not in ("free_original_no_vad", "free_vocals_no_vad",
                                         "free_vocals_no_vad_beam8")
+            if mode.startswith("focus_"):
+                expected_vad = False
+                expected_chunk = {"core_seconds": 20, "context_seconds": 2} if mode.endswith("_chunked") else None
+                if data.get("chunk_profile") != expected_chunk or data.get("profile") != mode:
+                    raise ValueError("Focus profile mismatch.")
+                if data.get("alignment_status") != "not_performed":
+                    raise ValueError("Focus timing must remain unverified.")
+                if expected_chunk is not None:
+                    selected = []
+                    for chunk in data["chunks"]:
+                        for row in chunk["words"]:
+                            midpoint = (row["start"] + row["end"]) / 2
+                            keep = chunk["core_start"] <= midpoint < chunk["core_end"]
+                            if row["selected"] is not keep:
+                                raise ValueError("Chunk ownership mismatch.")
+                            if keep:
+                                selected.extend(tokens(row["word"]))
+                    if selected != tokens(data["independent_text"]):
+                        raise ValueError("Chunk lexical evidence mismatch.")
             vad = data.get("vad_filter", True)
             if vad is not expected_vad:
                 raise ValueError("VAD condition mismatch.")

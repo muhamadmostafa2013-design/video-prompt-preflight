@@ -1,0 +1,181 @@
+"""Fixed, reference-blind Large-v3 song experiments; lexical diagnostics only."""
+from __future__ import annotations
+
+import argparse
+import gc
+import hashlib
+import json
+import math
+import re
+import subprocess
+from pathlib import Path
+
+from vpp.song_alignment import _tokens
+
+SAMPLE_RATE = 16000
+CORE = 20
+CONTEXT = 2
+FILTER = "highpass=f=80,lowpass=f=7500,dynaudnorm=f=500:g=7:p=0.9:m=3"
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False, indent=2, allow_nan=False)
+
+
+def windows(duration):
+    if not math.isfinite(duration) or not 0 < duration <= 90:
+        raise ValueError("Expected audio duration in (0, 90].")
+    for start in range(0, math.ceil(duration), CORE):
+        end = min(start + CORE, duration)
+        yield (max(0, start - CONTEXT), min(duration, end + CONTEXT), start, end)
+
+
+def own_words(words, offset, core_start, core_end, window_duration):
+    """Use fixed half-open time ownership, not reference words or WER."""
+    result = []
+    for word in words:
+        start, end = word["start"], word["end"]
+        if (not math.isfinite(start) or not math.isfinite(end)
+                or not 0 <= start < end <= window_duration + .1):
+            raise ValueError("Invalid local word interval; chunk merge blocked.")
+        start, end = start + offset, end + offset
+        result.append({**word, "start": start, "end": end,
+                       "selected": core_start <= (start + end) / 2 < core_end})
+    return result
+
+
+def transcribe(model, signal):
+    segments, _ = model.transcribe(signal, language="de", task="transcribe",
+                                   beam_size=5, vad_filter=False, word_timestamps=True,
+                                   condition_on_previous_text=False, hotwords=None)
+    return [{"start": s.start, "end": s.end, "text": s.text,
+             "words": [{"word": w.word, "start": w.start, "end": w.end,
+                        "asr_probability": w.probability} for w in (s.words or [])]}
+            for s in segments]
+
+
+def recognize(model, signal, path, profile):
+    duration = len(signal) / SAMPLE_RATE
+    chunks = []
+    chunked = profile.endswith("_chunked")
+    if chunked:
+        selected = []
+        for left, right, start, end in windows(duration):
+            raw = transcribe(model, signal[round(left*SAMPLE_RATE):round(right*SAMPLE_RATE)])
+            words = [word for segment in raw for word in segment["words"]]
+            if _tokens(" ".join(s["text"] for s in raw)) != _tokens(" ".join(w["word"] for w in words)):
+                raise ValueError("Chunk words do not preserve ASR text; merge blocked.")
+            owned = own_words(words, left, start, end, right-left)
+            chunks.append({"window_start": left, "window_end": right,
+                           "core_start": start, "core_end": end,
+                           "raw_segments": raw, "words": owned})
+            selected.extend(w["word"].strip() for w in owned if w["selected"])
+        text = " ".join(selected)
+        raw = []
+    else:
+        raw = transcribe(model, signal)
+        text = " ".join(s["text"] for s in raw)
+    return {"profile": profile, "audio_sha256": sha(path), "source_duration_seconds": duration,
+            "recognition_mode": "unprompted", "hotwords": None, "beam_size": 5,
+            "vad_filter": False, "vad_parameters": None,
+            "chunk_profile": {"core_seconds": CORE, "context_seconds": CONTEXT} if chunked else None,
+            "chunks": chunks, "raw_segments": raw, "independent_text": text,
+            "recognition_status": "recognized" if _tokens(text) else "empty",
+            "alignment_status": "not_performed", "publication_approved": False,
+            "limitations": "Fixed time ownership reduces overlapping-window duplication; boundary jitter may still cause lexical errors. No verified timing."}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--audio", required=True)
+    parser.add_argument("--lyrics", required=True)
+    parser.add_argument("--output", required=True)
+    args = parser.parse_args()
+    from faster_whisper import WhisperModel
+    from faster_whisper.audio import decode_audio
+    from huggingface_hub import snapshot_download
+
+    audio = Path(args.audio).resolve(strict=True)
+    out = Path(args.output).resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    source = out / "speech-mix.wav"
+    filtered = out / "filtered-mix.wav"
+    summary = {"reference": Path(args.lyrics).read_text(encoding="utf-8-sig").strip(),
+               "publication_approved": False, "human_listening_verified": False, "stages": {}}
+    stages = summary["stages"]
+    failures = []
+
+    def stage(name, action):
+        try:
+            stages[name] = {"status": "completed", "evidence": action()}
+            print(name, "completed", flush=True)
+            return True
+        except Exception as exc:  # noqa: BLE001 -- retain diagnostics and block acceptance
+            stages[name] = {"status": "failed", "error_type": type(exc).__name__, "error": str(exc)}
+            failures.append(name)
+            print(name, "failed", type(exc).__name__, str(exc), flush=True)
+            return False
+        finally:
+            (out / "cloud-summary.json").write_text(json.dumps(summary, ensure_ascii=False,
+                indent=2, allow_nan=False), encoding="utf-8")
+
+    def convert():
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-n", "-i", str(audio),
+                        "-vn", "-ac", "2", "-ar", "44100", str(source)], check=True, timeout=90)
+        return {"original_sha256": sha(audio), "sha256": sha(source)}
+
+    if not stage("fixture", convert):
+        return 1
+    signal = decode_audio(str(source), sampling_rate=SAMPLE_RATE)
+    duration = len(signal) / SAMPLE_RATE
+    if not 0 < duration <= 90:
+        raise ValueError("Unsupported duration.")
+
+    def preprocess():
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-n", "-i", str(source),
+                        "-af", FILTER, "-ac", "1", "-ar", "16000", str(filtered)],
+                       check=True, timeout=90)
+        filtered_signal = decode_audio(str(filtered), sampling_rate=SAMPLE_RATE)
+        if abs(len(filtered_signal) - len(signal)) > SAMPLE_RATE * .02:
+            raise ValueError("Filtering changed timeline.")
+        return {"sha256": sha(filtered), "input_sha256": sha(source), "filter": FILTER,
+                "duration_seconds": len(filtered_signal)/SAMPLE_RATE}
+
+    filtered_ok = stage("preprocess", preprocess)
+    snapshot = Path(snapshot_download("Systran/faster-whisper-large-v3",
+                                     allow_patterns=["model.bin", "config.json", "tokenizer.json",
+                                                     "vocabulary.*", "preprocessor_config.json"]))
+    if not re.fullmatch(r"[0-9a-f]{40}", snapshot.name):
+        raise ValueError("Model revision not recorded.")
+    summary["model"] = {"id": "Systran/faster-whisper-large-v3", "revision": snapshot.name,
+                        "device": "cpu", "compute_type": "int8"}
+    model = WhisperModel(str(snapshot), device="cpu", compute_type="int8",
+                         cpu_threads=2, local_files_only=True)
+    profiles = [("focus_original", source, signal), ("focus_original_chunked", source, signal)]
+    if filtered_ok:
+        processed = decode_audio(str(filtered), sampling_rate=SAMPLE_RATE)
+        profiles += [("focus_filtered", filtered, processed), ("focus_filtered_chunked", filtered, processed)]
+
+    def run_profile(name, path, samples):
+        data = recognize(model, samples, path, name)
+        folder = "whisperx-" + name.replace("_", "-")
+        write(out / folder / (path.stem + ".json"), data)
+        if data["recognition_status"] != "recognized":
+            raise ValueError("Empty recognition.")
+        return {"observed_words": len(_tokens(data["independent_text"]))}
+
+    for name, path, samples in profiles:
+        stage(name, lambda name=name, path=path, samples=samples: run_profile(name, path, samples))
+    del model
+    gc.collect()
+    return int(bool(failures))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
