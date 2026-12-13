@@ -94,3 +94,41 @@ def test_alignment_failure_preserves_lexical_evidence_but_fails_cli(monkeypatch,
     assert [r["word"] for r in saved["word_segments"]] == ["port", "sait"]
     assert all(r["start"] is None and r["end"] is None for r in saved["word_segments"])
     assert not saved["publication_approved"]
+
+
+def test_relaxed_vad_is_explicit_and_independent(monkeypatch, tmp_path):
+    import pytest
+
+    module = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                "scripts" / "cloud_recognize.py"))
+    recognize = module["recognize"]
+    calls = []
+
+    class FakeModel:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def transcribe(self, *args, **kwargs):
+            calls.append(kwargs)
+            return iter([]), SimpleNamespace(duration_after_vad=0.5)
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=FakeModel))
+    monkeypatch.setitem(sys.modules, "whisperx", SimpleNamespace())
+    monkeypatch.setitem(recognize.__globals__, "version",
+                        lambda name: {"whisperx": "3.7.4", "faster-whisper": "1.2.1"}[name])
+    monkeypatch.setitem(recognize.__globals__, "_duration", lambda path: 1.)
+    audio = tmp_path / "audio.wav"
+    audio.write_bytes(b"fixture")
+    report = recognize(audio, tmp_path, relaxed_vad=True)
+    assert calls[0]["vad_filter"] is True
+    assert calls[0]["vad_parameters"] == {"threshold": 0.3}
+    assert calls[0]["hotwords"] is None
+    assert report["duration_after_vad"] == 0.5
+    assert report["vad_parameters"] == {"threshold": 0.3}
+    assert report["recognition_status"] == "empty"
+    recognize(audio, tmp_path, vad_filter=False, beam_size=8)
+    assert calls[1]["beam_size"] == 8
+    assert calls[1]["vad_parameters"] is None
+    assert calls[1]["vad_filter"] is False
+    with pytest.raises(ValueError, match="requires VAD"):
+        recognize(audio, tmp_path, vad_filter=False, relaxed_vad=True)

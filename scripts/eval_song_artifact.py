@@ -13,6 +13,9 @@ TRACKS = {
     "free_original": "song-results/whisperx-original/speech-mix.json",
     "free_original_no_vad": "song-results/whisperx-original-no-vad/speech-mix.json",
     "free_vocals": "song-results/whisperx-vocals/vocals.json",
+    "free_original_relaxed_vad": "song-results/whisperx-original-relaxed-vad/speech-mix.json",
+    "free_vocals_no_vad": "song-results/whisperx-vocals-no-vad/vocals.json",
+    "free_vocals_no_vad_beam8": "song-results/whisperx-vocals-no-vad-beam8/vocals.json",
     "biased_original": "song-results/whisperx-original-biased/speech-mix.json",
     "biased_vocals": "song-results/whisperx-vocals-biased/vocals.json",
 }
@@ -64,7 +67,7 @@ def evaluate(archive, reference_path, expected_audio_sha256):
             # Bind each transcript to the actual decoded source or separated vocal track.
             expected_track_hash = (
                 stages.get("demucs", {}).get("evidence", {}).get("vocals_sha256")
-                if mode.endswith("vocals") else source.get("sha256")
+                if "vocals" in mode else source.get("sha256")
             )
             if (not isinstance(expected_track_hash, str)
                     or re.fullmatch(r"[0-9a-f]{64}", expected_track_hash) is None
@@ -73,10 +76,19 @@ def evaluate(archive, reference_path, expected_audio_sha256):
             expected_mode = "context_biased" if mode.startswith("biased") else "unprompted"
             if data["recognition_mode"] != expected_mode:
                 raise ValueError("Recognition mode mismatch.")
-            expected_vad = mode != "free_original_no_vad"
+            expected_vad = mode not in ("free_original_no_vad", "free_vocals_no_vad",
+                                        "free_vocals_no_vad_beam8")
             vad = data.get("vad_filter", True)
             if vad is not expected_vad:
                 raise ValueError("VAD condition mismatch.")
+            expected_parameters = {"threshold": 0.3} if mode == "free_original_relaxed_vad" else None
+            if data.get("vad_parameters") != expected_parameters:
+                raise ValueError("VAD parameters mismatch.")
+            expected_beam = 8 if mode == "free_vocals_no_vad_beam8" else 5
+            if type(data.get("beam_size", 5)) is not int or data.get("beam_size", 5) != expected_beam:
+                raise ValueError("Beam size mismatch.")
+            if expected_mode == "unprompted" and data.get("hotwords"):
+                raise ValueError("Unprompted track contains hotwords.")
             heard = tokens(data["independent_text"])
             status = "measured" if heard else "empty_recognition"
             declared = data.get("recognition_status")
@@ -85,6 +97,8 @@ def evaluate(archive, reference_path, expected_audio_sha256):
             count = edits(reference, heard)
             tracks[mode] = {"status": status, "vad_filter": vad,
                             "alignment_status": data.get("alignment_status", "not_reported"),
+                            "vad_parameters": data.get("vad_parameters"), "beam_size": expected_beam,
+                            "duration_after_vad": data.get("duration_after_vad"),
                             "word_errors": count,
                             "reference_words": len(reference), "wer": count/len(reference),
                             "target_met": count/len(reference) < .05,

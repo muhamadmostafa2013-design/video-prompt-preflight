@@ -35,6 +35,8 @@ def main():
     parser.add_argument("--benchmark", action="store_true", help="Large-v3 and alternate CTC comparison")
     parser.add_argument("--compare-no-vad", action="store_true",
                         help="Separate unprompted original-mix diagnostic")
+    parser.add_argument("--song-diagnostics", action="store_true",
+                        help="Independent fixed VAD and beam-search comparisons on a real song")
     parser.add_argument("--audio", help="Authorized local recording, never downloaded from an arbitrary URL")
     parser.add_argument("--lyrics", help="Confirmed full sung text for the recording")
     parser.add_argument("--phoneme-model", help="Local Wav2Vec2 phoneme model directory")
@@ -43,6 +45,8 @@ def main():
     args = parser.parse_args()
     if args.accuracy and (not args.audio or not args.benchmark):
         parser.error("--accuracy requires --audio, --lyrics and --benchmark")
+    if args.song_diagnostics and not args.audio:
+        parser.error("--song-diagnostics requires an authorized recording")
     if args.compare_no_vad and not args.audio:
         parser.error("--compare-no-vad requires an authorized recording")
     phone_inputs = (args.phoneme_model, args.phoneme_audio, args.phoneme_reference)
@@ -152,7 +156,7 @@ def main():
 
     candidates = {}
 
-    def whisper(audio, label, *, hotwords=None, beam_size=5, vad_filter=True):
+    def whisper(audio, label, *, hotwords=None, beam_size=5, vad_filter=True, relaxed_vad=False):
         folder = out / f"whisperx-{label}"
         target = folder / f"{audio.stem}.json"
         if target.exists() or target.is_symlink():
@@ -164,6 +168,8 @@ def main():
             command += ["--hotwords", hotwords]
         if not vad_filter:
             command.append("--no-vad")
+        if relaxed_vad:
+            command.append("--relaxed-vad")
         try:
             run(command, out / f"whisperx-{label}.log")
         except subprocess.CalledProcessError as exc:
@@ -211,6 +217,12 @@ def main():
         stage("whisper_original", lambda: whisper(source, "original"))
         if args.compare_no_vad:
             stage("whisper_original_no_vad", lambda: whisper(source, "original-no-vad", vad_filter=False))
+        if args.song_diagnostics:
+            stage("whisper_original_relaxed_vad", lambda: whisper(source, "original-relaxed-vad", relaxed_vad=True))
+            if separated:
+                stage("whisper_vocals_no_vad", lambda: whisper(vocals, "vocals-no-vad", vad_filter=False))
+                stage("whisper_vocals_no_vad_beam8", lambda: whisper(
+                    vocals, "vocals-no-vad-beam8", vad_filter=False, beam_size=8))
         if args.benchmark and separated:
             stage("reference_align", lambda: reference_align(vocals, lyrics))
             if args.accuracy:
@@ -243,6 +255,9 @@ def main():
                      "ctc_1_vocals", "ctc_1_original")
     if args.compare_no_vad:
         required += ("whisper_original_no_vad",)
+    if args.song_diagnostics:
+        required += ("whisper_original_relaxed_vad", "whisper_vocals_no_vad",
+                     "whisper_vocals_no_vad_beam8")
     if args.accuracy:
         required += ("biased_original", "biased_vocals", "timing_comparison")
     if all(phone_inputs):
