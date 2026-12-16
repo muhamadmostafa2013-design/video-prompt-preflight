@@ -309,8 +309,25 @@ def cmd_director_review(args: argparse.Namespace) -> int:
     """Full offline production preflight without contacting Gemini."""
     from .production import _yaml, evaluate_preflight, validate_job
 
+    def same_file(first: Path, second: Path) -> bool:
+        if first.resolve() == second.resolve():
+            return True
+        return first.exists() and second.exists() and first.samefile(second)
+
     root = Path(args.root).resolve()
-    job = validate_job(_yaml(Path(args.file)), root)
+    source = Path(args.file)
+    raw = _yaml(source)
+    job = validate_job(raw, root)
+    inputs = [source]
+    if raw["type"] == "song":
+        inputs.append(root / raw["song_spec"])
+    # Validate both destinations before writing either, including existing hard links.
+    outputs = [Path(name) for name in (args.output, args.prompt_out) if name]
+    if len(outputs) == 2 and same_file(*outputs):
+        raise ValueError("--output and --prompt-out must be different files")
+    if any(same_file(dest, src) for dest in outputs for src in inputs):
+        raise ValueError("Director output must not overwrite an input file")
+
     result = evaluate_preflight(job)
     report = result["director"]
     payload = {"director": report, "source_qa": result["qa"]}
