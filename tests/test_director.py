@@ -218,3 +218,58 @@ def test_cli_blocks_bad_job_without_writing_generator_prompt(tmp_path):
     assert not target.exists()
     result = json.loads(proc.stdout)["director"]
     assert "director.target.not_spoken" in rules(result)
+
+
+@pytest.mark.parametrize("alias", ["same", "symlink", "hardlink"])
+def test_cli_rejects_colliding_output_files_without_writing(tmp_path, alias):
+    report_path = tmp_path / "report.json"
+    report_path.write_text("keep existing file", encoding="utf-8")
+    prompt_path = tmp_path / "prompt.txt"
+    if alias == "same":
+        prompt_path = report_path
+    elif alias == "symlink":
+        try:
+            prompt_path.symlink_to(report_path)
+        except (OSError, NotImplementedError):
+            pytest.skip("creating symlinks is not supported in this test environment")
+    else:
+        try:
+            prompt_path.hardlink_to(report_path)
+        except (OSError, NotImplementedError):
+            pytest.skip("creating hard links is not supported in this test environment")
+    proc = subprocess.run(
+        [sys.executable, "-m", "vpp.cli", "director-review",
+         "examples/production_university_video.yml", "-o", str(report_path),
+         "--prompt-out", str(prompt_path)],
+        cwd=ROOT, text=True, capture_output=True, check=False,
+    )
+    assert proc.returncode != 0
+    assert "must be different files" in proc.stderr
+    assert report_path.read_text(encoding="utf-8") == "keep existing file"
+    assert prompt_path.read_text(encoding="utf-8") == "keep existing file"
+
+
+@pytest.mark.parametrize("flag", ["-o", "--prompt-out"])
+@pytest.mark.parametrize("target", ["job", "song"])
+def test_cli_protects_input_files_before_writing_either_output(tmp_path, flag, target):
+    import shutil
+
+    examples = tmp_path / "examples"
+    examples.mkdir()
+    job = examples / "production_animals_song.yml"
+    song = examples / "german_animals_song.yml"
+    for source in [job, song]:
+        shutil.copyfile(ROOT / "examples" / source.name, source)
+    original = {path: path.read_bytes() for path in (job, song)}
+    other = tmp_path / "other.txt"
+    destination = job if target == "job" else song
+    other_flag = "--prompt-out" if flag == "-o" else "-o"
+    proc = subprocess.run(
+        [sys.executable, "-m", "vpp.cli", "director-review", str(job),
+         "--root", str(tmp_path), flag, str(destination), other_flag, str(other)],
+        cwd=ROOT, text=True, capture_output=True, check=False,
+    )
+    assert proc.returncode == 2
+    assert "input file" in proc.stderr
+    assert not other.exists()
+    assert all(path.read_bytes() == content for path, content in original.items())
